@@ -1,0 +1,19 @@
+{
+	"name": "lore-vault-connector",
+	"version": "0.1.0",
+	"private": true,
+	"scripts": {
+		"deploy": "wrangler deploy",
+		"dev": "wrangler dev",
+		"type-check": "tsc --noEmit"
+	},
+	"dependencies": {
+		"@cloudflare/workers-oauth-provider": "^1.2.4"
+	},
+	"devDependencies": {
+		"@cloudflare/workers-types": "^4.20260101.0",
+		"@types/node": "^22.0.0",
+		"typescript": "^5.9.0",
+		"wrangler": "^4.105.0"
+	}
+}

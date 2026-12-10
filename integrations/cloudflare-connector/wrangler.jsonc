@@ -1,0 +1,18 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "lore-vault-connector",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-03-10",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "vars": {
+    "UPSTREAM_MCP_URL": "https://pm-api.unforgettableeternalproject.com/mcp",
+    // claude.ai 連線的網址；部署後填入實際 workers.dev 網址（含 /mcp）
+    "MCP_RESOURCE": "https://lore-vault-connector.ptyc4076.workers.dev/mcp"
+  },
+  "kv_namespaces": [
+    { "binding": "OAUTH_KV", "id": "897d65fcd74b48db94cc0cec88d1ff52" }
+  ],
+  "observability": { "enabled": true },
+  "dev": { "port": 8788 }
+}
