@@ -54,6 +54,10 @@ export interface OAuthStateResult {
 	 * The PKCE code challenge to include in the upstream authorization request
 	 */
 	codeChallenge: string;
+	/**
+	 * 把 state 綁定到發起授權的瀏覽器的 Set-Cookie；必須隨導向 Access 的回應送出
+	 */
+	bindingCookie: string;
 }
 
 /**
@@ -69,6 +73,11 @@ export interface ValidateStateResult {
 	 * The PKCE code verifier to include in the upstream token exchange request
 	 */
 	codeVerifier: string;
+
+	/**
+	 * 清除 state 綁定 cookie 的 Set-Cookie（一次性使用）
+	 */
+	clearBindingCookie: string;
 }
 
 /**
@@ -248,6 +257,33 @@ export function validateCSRFToken(formData: FormData, request: Request): Validat
  * @param stateTTL - Time-to-live for OAuth state in seconds (defaults to 600)
  * @returns Object containing the signed state token and PKCE code challenge
  */
+// state 綁定 cookie：防止攻擊者把自己核准、發起的授權網址交給白名單使用者完成登入，
+// 進而把授權碼送到攻擊者註冊的 redirect URI。callback 只接受由同一個瀏覽器發起的 state。
+const STATE_BINDING_COOKIE = "__Host-OAUTH_STATE_BINDING";
+
+async function sha256Hex(value: string): Promise<string> {
+	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+	return Array.from(new Uint8Array(digest))
+		.map((b) => b.toString(16).padStart(2, "0"))
+		.join("");
+}
+
+function timingSafeEqualHex(a: string, b: string): boolean {
+	if (a.length !== b.length) return false;
+	let diff = 0;
+	for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+	return diff === 0;
+}
+
+function readCookie(request: Request, name: string): string | null {
+	const cookieHeader = request.headers.get("Cookie") || "";
+	const found = cookieHeader
+		.split(";")
+		.map((c) => c.trim())
+		.find((c) => c.startsWith(`${name}=`));
+	return found ? found.substring(name.length + 1) : null;
+}
+
 export async function createOAuthState(
 	oauthReqInfo: AuthRequest,
 	kv: KVNamespace,
@@ -261,12 +297,19 @@ export async function createOAuthState(
 	const hmac = await signData(uuid, secret);
 	const stateToken = `${uuid}.${hmac}`;
 
-	// Store oauthReqInfo and codeVerifier together so they can be retrieved at callback
-	await kv.put(`oauth:state:${uuid}`, JSON.stringify({ oauthReqInfo, codeVerifier }), {
-		expirationTtl: stateTTL,
-	});
+	// 瀏覽器綁定值：明文只放在 HttpOnly cookie，KV 只存雜湊
+	const binding = `${crypto.randomUUID()}${crypto.randomUUID()}`.replace(/-/g, "");
+	const bindingHash = await sha256Hex(binding);
 
-	return { stateToken, codeChallenge };
+	// Store oauthReqInfo and codeVerifier together so they can be retrieved at callback
+	await kv.put(
+		`oauth:state:${uuid}`,
+		JSON.stringify({ oauthReqInfo, codeVerifier, bindingHash }),
+		{ expirationTtl: stateTTL },
+	);
+
+	const bindingCookie = `${STATE_BINDING_COOKIE}=${binding}; HttpOnly; Secure; Path=/; SameSite=Lax; Max-Age=${stateTTL}`;
+	return { stateToken, codeChallenge, bindingCookie };
 }
 
 /**
@@ -309,17 +352,31 @@ export async function validateOAuthState(
 		throw new OAuthError("invalid_request", "Invalid or expired state", 400);
 	}
 
-	let stored: { oauthReqInfo: AuthRequest; codeVerifier: string };
+	let stored: { oauthReqInfo: AuthRequest; codeVerifier: string; bindingHash?: string };
 	try {
-		stored = JSON.parse(storedDataJson) as { oauthReqInfo: AuthRequest; codeVerifier: string };
+		stored = JSON.parse(storedDataJson) as {
+			oauthReqInfo: AuthRequest;
+			codeVerifier: string;
+			bindingHash?: string;
+		};
 	} catch (_e) {
 		throw new OAuthError("server_error", "Invalid state data", 500);
+	}
+
+	// 瀏覽器綁定檢查：cookie 必須存在且雜湊與 state 記錄一致；舊格式（無 bindingHash）一律拒絕
+	const binding = readCookie(request, STATE_BINDING_COOKIE);
+	if (!binding || !stored.bindingHash) {
+		throw new OAuthError("invalid_request", "State is not bound to this browser", 400);
+	}
+	if (!timingSafeEqualHex(await sha256Hex(binding), stored.bindingHash)) {
+		throw new OAuthError("invalid_request", "State is not bound to this browser", 400);
 	}
 
 	// Delete state from KV (one-time use)
 	await kv.delete(`oauth:state:${uuid}`);
 
-	return { oauthReqInfo: stored.oauthReqInfo, codeVerifier: stored.codeVerifier };
+	const clearBindingCookie = `${STATE_BINDING_COOKIE}=; HttpOnly; Secure; Path=/; SameSite=Lax; Max-Age=0`;
+	return { oauthReqInfo: stored.oauthReqInfo, codeVerifier: stored.codeVerifier, clearBindingCookie };
 }
 
 /**

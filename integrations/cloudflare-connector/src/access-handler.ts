@@ -34,12 +34,14 @@ export async function handleAccessRequest(
 
 		// Check if client is already approved — no approval form so no CSRF cookie to clear
 		if (await isClientApproved(request, clientId, env.COOKIE_ENCRYPTION_KEY)) {
-			const { stateToken, codeChallenge } = await createOAuthState(
+			const { stateToken, codeChallenge, bindingCookie } = await createOAuthState(
 				oauthReqInfo,
 				env.OAUTH_KV,
 				env.COOKIE_ENCRYPTION_KEY,
 			);
-			return redirectToAccess(request, env, stateToken, codeChallenge);
+			const headers = new Headers();
+			headers.append("Set-Cookie", bindingCookie);
+			return redirectToAccess(request, env, stateToken, codeChallenge, headers);
 		}
 
 		// Generate CSRF protection for the approval form
@@ -90,7 +92,7 @@ export async function handleAccessRequest(
 			);
 
 			// Create OAuth state
-			const { stateToken, codeChallenge } = await createOAuthState(
+			const { stateToken, codeChallenge, bindingCookie } = await createOAuthState(
 				state.oauthReqInfo,
 				env.OAUTH_KV,
 				env.COOKIE_ENCRYPTION_KEY,
@@ -100,6 +102,7 @@ export async function handleAccessRequest(
 			const redirectHeaders = new Headers();
 			redirectHeaders.append("Set-Cookie", approvedClientCookie);
 			redirectHeaders.append("Set-Cookie", csrfResult.clearCookie);
+			redirectHeaders.append("Set-Cookie", bindingCookie);
 
 			return redirectToAccess(request, env, stateToken, codeChallenge, redirectHeaders);
 		} catch (error: any) {
@@ -116,6 +119,7 @@ export async function handleAccessRequest(
 		// Validate OAuth state (retrieves stored data from KV)
 		let oauthReqInfo: AuthRequest;
 		let codeVerifier: string;
+		let clearBindingCookie: string;
 
 		try {
 			const result = await validateOAuthState(
@@ -125,6 +129,7 @@ export async function handleAccessRequest(
 			);
 			oauthReqInfo = result.oauthReqInfo;
 			codeVerifier = result.codeVerifier;
+			clearBindingCookie = result.clearBindingCookie;
 		} catch (error: any) {
 			if (error instanceof OAuthError) {
 				return error.toResponse();
@@ -188,7 +193,9 @@ export async function handleAccessRequest(
 			userId: user.sub,
 		});
 
-		return Response.redirect(redirectTo, 302);
+		const redirectHeaders = new Headers({ location: redirectTo });
+		redirectHeaders.append("Set-Cookie", clearBindingCookie);
+		return new Response(null, { headers: redirectHeaders, status: 302 });
 	}
 
 	return new Response("Not Found", { status: 404 });
