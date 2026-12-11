@@ -312,6 +312,82 @@ def notes_principal_agreement(ctx: DoctorContext) -> CheckResult:
     )
 
 
+def auth_principals(ctx: DoctorContext) -> CheckResult:
+    """A25-1：受限 principal 表與實際設定、路由一致。
+
+    - 有設定專屬憑證的受限 principal 都已在認證中介層登記（`restricted_configured` 與
+      `restricted_registered` 相同）
+    - 表內每個白名單路徑都真實存在於 app 路由（`app_paths`；路徑改名後白名單默默失效
+      會讓該 principal 失去功能，或在改成萬用比對時誤開，所以對帳）
+    - lobby 的規則不可被改鬆：只限 dev、沒有審核豁免、白名單不含刪除／上傳／建刪 vault／
+      設定／側載等管理端點
+    設定鍵由服務填；未提供時 skipped（CLI doctor 沒有 app）。
+    """
+    from lore_vault.schema.restricted import LOBBY, RESTRICTED
+
+    configured = ctx.settings.get("restricted_configured")
+    registered = ctx.settings.get("restricted_registered")
+    app_paths = ctx.settings.get("app_paths")
+    if configured is None or registered is None or app_paths is None:
+        raise CheckSkipped("未提供 app 路由與憑證登記（不在服務內執行）")
+    problems: list[str] = []
+    if sorted(configured) != sorted(registered):
+        problems.append(
+            f"設定了專屬憑證的 principal {sorted(configured)} 與已登記的 "
+            f"{sorted(registered)} 不一致"
+        )
+    known = set(app_paths)
+    # 中介層實際生效的白名單（服務提供；沒有就用表內的）
+    effective = {
+        name: set(ctx.settings.get("restricted_paths", {}).get(name, spec.paths))
+        for name, spec in RESTRICTED.items()
+    }
+    for name, paths in effective.items():
+        for path in sorted(paths - known):
+            problems.append(f"{name} 白名單路徑 {path} 不存在於 app 路由")
+    forbidden_for_lobby = {
+        "/v1/note_delete",
+        "/v1/note_undelete",
+        "/v1/document_delete",
+        "/v1/document_undelete",
+        "/v1/documents",
+        "/v1/vaults",
+        "/v1/vault_delete",
+        "/v1/vault_update",
+        "/v1/blob_put",
+        "/v1/blob_get",
+        "/v1/settings",
+        "/v1/settings_update",
+        "/v1/tombstones",
+        "/v1/snapshot",
+        "/mcp",
+    }
+    for path in sorted(effective[LOBBY.name] & forbidden_for_lobby):
+        problems.append(f"lobby 白名單含管理端點 {path}")
+    if LOBBY.spaces != ("dev",):
+        problems.append(f"lobby 的 space 必須只有 dev，目前 {list(LOBBY.spaces)}")
+    if LOBBY.review_exempt:
+        problems.append("lobby 不可豁免待審規則（review_exempt 必須為 false）")
+    db = ctx.resources.get("db")
+    if db is not None:
+        # 既有 UI 帳號若用了保留名稱：登入後 principal 會被當成受限身分，要人工處理
+        for (username,) in db.execute("SELECT username FROM ui_accounts").fetchall():
+            if str(username).casefold() in RESTRICTED:
+                problems.append(
+                    f"UI 帳號 {username!r} 使用保留名稱（受限 principal），請改名或移除"
+                )
+    counts = {"restricted": len(RESTRICTED), "registered": len(registered)}
+    if problems:
+        return CheckResult.fail(
+            "受限 principal 表與設定／路由不一致", details=problems, counts=counts
+        )
+    return CheckResult.ok(
+        f"受限 principal {sorted(RESTRICTED)} 的白名單路徑都存在；已登記 "
+        f"{sorted(registered) or '無'}",
+        counts=counts,
+    )
+
+
 def tombstones_note_snapshots(ctx: DoctorContext) -> CheckResult:
     return _to_result(storage_manage.tombstone_snapshots(ctx.require("db")))
 
@@ -669,6 +745,15 @@ def default_registry() -> Registry:
             notes_principal_agreement,
             "設定的 principal（LORE_VAULT_PRINCIPAL）出現在既有 note 的 principal 中"
             "（不一致為 warn）",
+        )
+    )
+    registry.add(
+        Check(
+            "auth.principals",
+            "auth",
+            auth_principals,
+            "受限 principal（uep、lobby）的憑證設定與登記一致、白名單路徑都在路由、"
+            "lobby 規則未被放寬（fail）",
         )
     )
     for name, func, description in (

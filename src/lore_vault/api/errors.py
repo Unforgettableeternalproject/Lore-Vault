@@ -85,6 +85,19 @@ class TaskChangeWriteForbidden(Exception):
         self.code = code
 
 
+class TaskToggleError(Exception):
+    """`POST /v1/tasks_toggle` 的拒絕（`status`＋`code`＋選填附加欄位）：
+    409 `version_conflict`（附 `expected`、`current_version`、`current_updated`）、
+    `change_not_active`、`change_invalid`、`item_not_found`、`item_mismatch`、
+    `item_ambiguous`；403 `change_gated`（需授權的 change 勾選會讓核准失效）。"""
+
+    def __init__(self, status: int, code: str, message: str, **extra: Any) -> None:
+        super().__init__(message)
+        self.status = status
+        self.code = code
+        self.extra = extra
+
+
 class TaskAuthorizationRejected(Exception):
     """任務層 UI 端點的 409（`code` 區分原因）：`/v1/tasks_authorize` 的
     `change_invalid`／`change_not_active`／`authorization_not_required`；
@@ -317,6 +330,12 @@ def install_error_handlers(app: FastAPI) -> None:
         return _json(409, exc.code, exc)
 
     app.add_exception_handler(TaskAuthorizationRejected, task_authorization_rejected)
+
+    async def task_toggle_error(request: Request, exc: Exception) -> JSONResponse:
+        assert isinstance(exc, TaskToggleError)
+        return _json(exc.status, exc.code, exc, **exc.extra)
+
+    app.add_exception_handler(TaskToggleError, task_toggle_error)
 
     async def task_change_write_forbidden(
         request: Request, exc: Exception

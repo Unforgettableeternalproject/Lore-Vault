@@ -10,12 +10,12 @@
 
 from __future__ import annotations
 
+import dataclasses
 import sqlite3
 
 import pytest
 from fastapi.testclient import TestClient
 
-from lore_vault.api import auth as auth_mod
 from lore_vault.api import manage as manage_api
 from lore_vault.api import routes
 from lore_vault.api.app import create_app
@@ -24,6 +24,7 @@ from lore_vault.config import ConfigError, Secret
 from lore_vault.doctor import DoctorContext, default_registry
 from lore_vault.notes import review as review_service
 from lore_vault.notes import service as notes_service_mod
+from lore_vault.schema import restricted
 from lore_vault.storage import snapshot as storage_snapshot
 from lore_vault.storage.db import connect
 from lore_vault.storage.migrate import MIGRATIONS, SCHEMA_VERSION, migrate
@@ -856,7 +857,10 @@ def test_uep_over_mcp_allowed_tools_work_and_others_are_forbidden(db_path):
 
 
 def test_uep_endpoint_allowlist_is_load_bearing(rig, monkeypatch):
-    monkeypatch.setattr(auth_mod, "UEP_ALLOWED_PATHS", frozenset({"/v1/note_undelete"}))
+    narrowed = dataclasses.replace(
+        restricted.UEP, paths=frozenset({"/v1/note_undelete"})
+    )
+    monkeypatch.setitem(restricted.RESTRICTED, "uep", narrowed)
     # 清單被改掉後，原本允許的端點也被擋 → 證明清單真的在把關
     _error(
         rig.uep.post("/v1/recall", json={"space": "lore", "vault": LORE, "query": "x"}),

@@ -166,6 +166,7 @@ def test_openapi_is_served_behind_auth(anon):
         "/v1/proposal_renew",
         "/v1/proposal_status",
         "/v1/tasks_list",
+        "/v1/tasks_toggle",
     } == paths
 
 

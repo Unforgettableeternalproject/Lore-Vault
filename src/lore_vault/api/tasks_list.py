@@ -3,8 +3,8 @@
 給個人大廳（Utopia）的本機收集器用，也是任何想讀 change 與進度的 bearer 客戶端的
 穩定契約。**不掛在 `tasks_admin.router`**（那個 router 整個要求 UI session）；本檔自己的
 router 不帶任何認證依賴，認證由外層 `BearerAuthMiddleware` 負責。路徑是固定字串
-（`PATH`）：`uep` 的白名單是精確比對，所以預設 403，要開放時只要把 `PATH` 加進
-`auth.UEP_ALLOWED_PATHS`（由 lobby-principal change 處理，這裡不動）。
+（`PATH`，定義在 `schema.restricted`）：受限 principal 的白名單是精確比對，
+`lobby` 在表內、`uep` 不在（403）。
 
 純讀：不寫任何側載、不補推快照（MCP `tasks(list)` 會，這裡刻意不會）。只開 dev space。
 
@@ -62,16 +62,19 @@ from typing import Any
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict
 
+from lore_vault.notes.review import check_principal_space
+from lore_vault.schema.restricted import TASKS_LIST_PATH
 from lore_vault.storage import sidecar as storage_sidecar
 from lore_vault.storage.errors import NotFound
 from lore_vault.storage.timeutil import format_utc, parse_utc
 from lore_vault.storage.vaults import resolve_write
 
 from . import task_format as tf
+from .principals import principal_of
 from .state import AppState
 
 TASK_SPACE = "dev"
-PATH = "/v1/tasks_list"
+PATH = TASKS_LIST_PATH
 DECISIONS_KEY = "task-decisions"
 
 # 狀態字串：與 `tasks.workspace`／`tasks.remote_ops` 一致（契約測試逐項比對）
@@ -340,6 +343,8 @@ def build_list(conn: Any, vault: str, since: datetime | None) -> dict[str, Any]:
 @router.post("/tasks_list")
 def tasks_list(request: Request, req: TasksListRequest) -> dict[str, Any]:
     state: AppState = request.app.state.lore
+    # 受限 principal 的 space 限制先於任何處理（lobby 打 lore／personal 一律 403）
+    check_principal_space(principal_of(request), req.space)
     if req.space != TASK_SPACE:
         raise ValueError(
             f"任務層只屬於 dev space（D15），{req.space!r} space 不能查詢任務層"

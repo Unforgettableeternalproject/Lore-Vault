@@ -1,6 +1,6 @@
 """`POST /v1/tasks_list`：bearer 可用的 change 列表唯讀端點（A25 第 3 點）。
 
-- 認證：bearer 與 UI session 皆可；uep 目前不在白名單（lobby-principal 才會加）
+- 認證：bearer 與 UI session 皆可；uep 不在白名單（403）、lobby 在白名單
 - 契約：與 MCP `tasks(list)` 的判定逐項對齊（parity）；核心不能 import 任務層，
   所以 status 是核心的純函式版，這裡的 parity 測試是唯一的防漂移保護，並以
   mutation 證明拿掉保護時會紅
@@ -23,6 +23,7 @@ from lore_vault.api import tasks_list
 from lore_vault.api.app import create_app
 from lore_vault.api.auth import UEP_ALLOWED_PATHS
 from lore_vault.config import Secret
+from lore_vault.schema.restricted import LOBBY_ALLOWED_PATHS
 from lore_vault.storage import sidecar as storage_sidecar
 from lore_vault.storage.db import connect
 from lore_vault.tasks import remote_ops
@@ -39,6 +40,7 @@ from .test_tasks_authorize_http import (
 )
 
 UEP_TOKEN = "uep-token-0123456789abcdef"
+LOBBY_TOKEN = "lobby-token-0123456789abcdef"
 PATH = tasks_list.PATH
 
 TASKS_MD = """# Tasks
@@ -150,15 +152,24 @@ def test_not_mounted_on_ui_only_router():
     assert all(not getattr(r, "dependencies", None) for r in tasks_list.router.routes)
 
 
-def test_uep_not_whitelisted_yet(db_path):
-    """lobby-principal 之前 uep 不可用本端點；要開放只要把 PATH 加進白名單。"""
+def test_uep_forbidden_but_lobby_allowed(db_path):
+    """uep 是否開放本端點不在 lobby-principal 範圍（維持 403）；lobby 可用。"""
     assert PATH not in UEP_ALLOWED_PATHS
-    app = create_app(make_settings(db_path, uep_token=Secret(UEP_TOKEN)))
-    with SpaceClient(app) as uep:
+    assert PATH in LOBBY_ALLOWED_PATHS
+    app = create_app(
+        make_settings(
+            db_path, uep_token=Secret(UEP_TOKEN), lobby_token=Secret(LOBBY_TOKEN)
+        )
+    )
+    with SpaceClient(app) as uep, SpaceClient(app) as lobby:
         uep.headers.update({"Authorization": f"Bearer {UEP_TOKEN}"})
-        resp = uep.post(PATH, json={"vault": VAULT})
-    assert resp.status_code == 403
-    assert resp.json()["error"]["code"] == "uep_endpoint_forbidden"
+        lobby.headers.update({"Authorization": f"Bearer {LOBBY_TOKEN}"})
+        owner_resp = uep.post(PATH, json={"vault": VAULT})
+        assert owner_resp.status_code == 403
+        assert owner_resp.json()["error"]["code"] == "uep_endpoint_forbidden"
+        # 沒有這個 vault：通過認證與白名單才會走到 404（不是 403）
+        resp = lobby.post(PATH, json={"vault": VAULT})
+        assert resp.status_code == 404, resp.text
 
 
 def test_unauthenticated_rejected(db_path):

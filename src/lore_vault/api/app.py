@@ -29,9 +29,9 @@ from datetime import UTC, datetime
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 
-from lore_vault.config import UEP_TOKEN_ENV, ConfigError
+from lore_vault.config import ConfigError, Secret
 from lore_vault.mcp.http import MCP_PATH, build_http_endpoint
-from lore_vault.schema import UEP_PRINCIPAL
+from lore_vault.schema.restricted import LOBBY, RESERVED_NAMES, UEP
 from lore_vault.storage import ui_login
 
 from .auth import BearerAuthMiddleware
@@ -46,6 +46,7 @@ from .routes import router
 from .settings import (
     ApiSettings,
     load_settings,
+    validate_lobby_token,
     validate_token,
     validate_uep_token,
 )
@@ -54,6 +55,7 @@ from .spike import router as spike_router
 from .state import AppState
 from .tasks_admin import router as tasks_router
 from .tasks_list import router as tasks_list_router
+from .tasks_toggle import router as tasks_toggle_router
 from .ui import UiSecurityHeadersMiddleware, static_app
 from .ui import build_router as build_ui_router
 from .ui_auth import UiAuth
@@ -103,22 +105,33 @@ def _bootstrap_admin(state: AppState, ui_auth: UiAuth) -> None:
 
 
 def _build_principals(settings: ApiSettings) -> Principals:
-    """主 token → 設定的 principal；有 UEP token 時另加 `uep`（固定 principal）。
-    兩組 token 相同、或 principal／UI 管理員名稱與 `uep` 衝突都拒絕啟動。"""
-    uep = validate_uep_token(settings.uep_token)
-    if uep is None:
-        return Principals.single(settings.token, settings.principal)
-    for name in (settings.principal, settings.resolved_admin_user):
-        if name.casefold() == UEP_PRINCIPAL:
-            raise ConfigError(
-                f"啟用 {UEP_TOKEN_ENV} 時，principal 與 UI 管理員名稱不可是保留名稱 "
-                f"{UEP_PRINCIPAL!r}"
-            )
-    if hmac.compare_digest(
-        uep.reveal().encode("utf-8"), settings.token.reveal().encode("utf-8")
+    """主 token → 設定的 principal；有專屬 token 時另加受限 principal（uep、lobby，
+    名稱與規則見 `schema.restricted`）。專屬 token 之間或與主 token 相同、或 principal／
+    UI 管理員名稱與啟用中的受限名稱衝突都拒絕啟動。"""
+    extras: list[tuple[Secret, str, str]] = []  # (token, principal, env 名稱)
+    for secret, spec in (
+        (validate_uep_token(settings.uep_token), UEP),
+        (validate_lobby_token(settings.lobby_token), LOBBY),
     ):
-        raise ConfigError(f"{UEP_TOKEN_ENV} 不可與 API token 相同")
-    return Principals([(settings.token, settings.principal), (uep, UEP_PRINCIPAL)])
+        if secret is not None:
+            extras.append((secret, spec.name, spec.token_env))
+    entries: list[tuple[Secret, str]] = [(settings.token, settings.principal)]
+    # 保留名稱不論專屬 token 是否啟用都拒絕：否則主 token 的 principal 叫 lobby／uep，
+    # 會在沒有專屬憑證時套上受限規則（或讓一般憑證冒用受限身分）
+    for configured in (settings.principal, settings.resolved_admin_user):
+        if configured.casefold() in RESERVED_NAMES:
+            raise ConfigError(
+                f"principal 與 UI 管理員名稱不可是保留名稱 {sorted(RESERVED_NAMES)}，"
+                f"得到 {configured!r}"
+            )
+    for secret, name, env in extras:
+        for other, _ in entries:
+            if hmac.compare_digest(
+                secret.reveal().encode("utf-8"), other.reveal().encode("utf-8")
+            ):
+                raise ConfigError(f"{env} 不可與其他憑證（API token 或專屬 token）相同")
+        entries.append((secret, name))
+    return Principals(entries)
 
 
 def create_app(
@@ -174,6 +187,8 @@ def create_app(
     )
     app.state.lore = state
     app.state.ui_auth = ui_auth
+    # 已登記憑證的受限 principal（doctor `auth.principals` 與設定對帳）
+    app.state.restricted_registered = principals.restricted_names()
     # MCP 工具經 in-process ASGI 打回本 app（含認證中介層），所以傳 app 本身
     mcp_endpoint = build_http_endpoint(app, settings)
     app.router.add_route(MCP_PATH, mcp_endpoint, include_in_schema=False)
@@ -184,6 +199,7 @@ def create_app(
     app.include_router(settings_router)
     app.include_router(tasks_router)
     app.include_router(tasks_list_router)
+    app.include_router(tasks_toggle_router)
     app.include_router(review_router)
     app.include_router(proposals_router)
     app.include_router(proposals_agent_router)
