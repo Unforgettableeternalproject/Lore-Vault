@@ -31,6 +31,7 @@ from .errors import (
     VaultConflict,
     VaultRequired,
 )
+from .task_defaults import ensure_index, is_default_enabled
 from .timeutil import utc_now
 
 ALL_VAULTS = "*"
@@ -238,6 +239,9 @@ def upsert_vault(
             "INSERT INTO vault_aliases (alias, vault) VALUES (?, ?)",
             [(alias, vault.key) for alias in vault.aliases],
         )
+        # 新建的 repo 類 dev vault 預設啟用任務層（A25 (2)），與 vault 同一交易
+        if current is None and is_default_enabled(vault.kind, vault.space):
+            ensure_index(conn, vault.key, vault.space)
 
 
 def ensure_vault(

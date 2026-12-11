@@ -200,7 +200,8 @@ async def test_stdio_init_creates_local_skeleton_gitignore_and_mirrors(
         t = Tasks(client)
         result = await t.ok(action="init", display="Demo")
         assert result["vault"] == VAULT and result["space"] == "dev"
-        assert result["created"] is True
+        # init 順帶建 vault：新建 repo dev vault 已預設啟用（A25 (2)），索引非 init 所建
+        assert result["created"] is False
         local = result["local"]
         assert Path(local["root"]) == project / "openspec"
         assert "config.yaml" in local["created"]

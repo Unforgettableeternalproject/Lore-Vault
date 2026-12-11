@@ -16,7 +16,9 @@ from lore_vault.storage import ingest_checks as storage_ingest
 from lore_vault.storage import manage as storage_manage
 from lore_vault.storage import settings_store as storage_settings
 from lore_vault.storage import sidecar as storage_sidecar
+from lore_vault.storage import task_defaults as storage_task_defaults
 from lore_vault.storage import ui_login as storage_ui_login
+from lore_vault.storage.checks import MAX_DETAILS
 
 from .backup_check import backup_recent
 from .concept_push_check import concept_push_lag
@@ -237,6 +239,23 @@ def sidecar_version_conflict_integrity(ctx: DoctorContext) -> CheckResult:
     if not storage_sidecar.has_table(db) or not storage_sidecar.has_version_column(db):
         raise CheckSkipped("資料庫尚無側載版本欄（資料庫版本較舊，尚未遷移）")
     return _to_result(storage_sidecar.version_conflict_integrity(db))
+
+
+def tasks_default_enabled(ctx: DoctorContext) -> CheckResult:
+    """repo 類 dev vault 都有任務層索引（A25 (2)：新建預設啟用、既有的由 v21 補齊）。
+
+    沒有索引列＝未啟用且未停用（停用的索引仍在、帶 `disabled`），為 warn。"""
+    db = ctx.require("db")
+    if not storage_sidecar.has_table(db):
+        raise CheckSkipped("資料庫尚無側載表（資料庫版本較舊，尚未遷移）")
+    missing = storage_task_defaults.missing_index_vaults(db)
+    if not missing:
+        return CheckResult.ok()
+    return CheckResult.warn(
+        f"{len(missing)} 個 repo 類 dev vault 沒有任務層索引（未啟用也未停用）",
+        details=missing[:MAX_DETAILS],
+        counts={"missing": len(missing)},
+    )
 
 
 def tombstones_disjoint(ctx: DoctorContext) -> CheckResult:
@@ -563,6 +582,14 @@ def default_registry() -> Registry:
             "sidecar",
             sidecar_version_conflict_integrity,
             "側載帶過期 expected_version 的寫入被拒並附目前內容，不默默覆寫",
+        )
+    )
+    registry.add(
+        Check(
+            "sidecar.task_index_default",
+            "sidecar",
+            tasks_default_enabled,
+            "repo 類 dev vault 都有任務層索引（新建預設啟用；沒有索引列為 warn）",
         )
     )
     registry.add(
