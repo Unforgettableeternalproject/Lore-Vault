@@ -53,6 +53,7 @@ from .settings_admin import router as settings_router
 from .spike import router as spike_router
 from .state import AppState
 from .tasks_admin import router as tasks_router
+from .tasks_list import router as tasks_list_router
 from .ui import UiSecurityHeadersMiddleware, static_app
 from .ui import build_router as build_ui_router
 from .ui_auth import UiAuth
@@ -182,6 +183,7 @@ def create_app(
     app.include_router(manage_router)
     app.include_router(settings_router)
     app.include_router(tasks_router)
+    app.include_router(tasks_list_router)
     app.include_router(review_router)
     app.include_router(proposals_router)
     app.include_router(proposals_agent_router)
