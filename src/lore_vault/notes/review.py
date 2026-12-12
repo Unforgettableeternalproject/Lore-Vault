@@ -27,6 +27,7 @@ from lore_vault.schema import (
     Note,
 )
 from lore_vault.schema.chars import check_fields
+from lore_vault.schema.restricted import restricted_of
 from lore_vault.storage import admin
 from lore_vault.storage.db import transaction
 from lore_vault.storage.notes import get_note, set_note_review
@@ -65,14 +66,20 @@ def is_review_space(principal: str, space: str) -> bool:
     return is_uep(principal) and space == SPACE_LORE
 
 
-def check_uep_space(principal: str, space: object) -> None:
-    """uep 只能用 dev／lore；其他 space（含 personal）一律 403。space 缺漏
-    （None）不在此處理，交給一般的 400 `space_required`。"""
-    if is_uep(principal) and space is not None and space not in UEP_SPACES:
+def check_principal_space(principal: str, space: object) -> None:
+    """受限 principal（uep、lobby）只能用表內允許的 space（uep：dev／lore；lobby：
+    dev）；其他 space（含 personal）一律 403。space 缺漏（None）不在此處理，交給
+    一般的 400 `space_required`。一般 principal 不受限。"""
+    spec = restricted_of(principal)
+    if spec is not None and space is not None and space not in spec.spaces:
         raise UepForbidden(
-            "uep_space_forbidden",
-            f"uep 只能存取 {list(UEP_SPACES)} space，不可使用 {space!r}",
+            spec.space_forbidden_code,
+            f"{spec.name} 只能存取 {list(spec.spaces)} space，不可使用 {space!r}",
         )
+
+
+# 既有呼叫端（路由、既有測試的 monkeypatch）沿用的名稱；語意已是「所有受限 principal」
+check_uep_space = check_principal_space
 
 
 def check_uep_owns(principal: str, note: Note) -> None:

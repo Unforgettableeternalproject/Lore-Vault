@@ -934,6 +934,15 @@ def _v20(conn: sqlite3.Connection) -> None:
         conn.execute(statement)
 
 
+# 任務層預設啟用（v21，A25 (2)）：既有 repo 類 dev vault 補建空 `task-index`。
+# 只補沒有索引列的 vault：已啟用的不動、被使用者停用的（索引仍在）不會被重新啟用；
+# 冪等。新建 vault 的預設啟用在 `upsert_vault`，見 `storage.task_defaults`
+def _v21(conn: sqlite3.Connection) -> None:
+    from .task_defaults import enable_missing
+
+    enable_missing(conn)
+
+
 # 有序遷移：索引 i 的函式把版本從 i 升到 i+1。只能往後加，不可改動已發佈的項目。
 MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (
     _v1,
@@ -956,6 +965,7 @@ MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (
     _v18,
     _v19,
     _v20,
+    _v21,
 )
 
 SCHEMA_VERSION = len(MIGRATIONS)

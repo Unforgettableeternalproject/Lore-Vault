@@ -1,7 +1,9 @@
 """哪些寫入要送審（純函式、無 I/O；政策只在這一處，要收緊只改這裡）。
 
 適用範圍：dev 與 lore space、認證方式為 bearer 的一般 agent（`Actor.kind == agent`，
-且 principal 不是 uep）。UI session、系統流程、已核准的套用、uep 與 personal 一律放行
+且 principal 沒有審核豁免；豁免只有 `schema.restricted` 表內明列的 uep，
+lobby 也受管制）。
+UI session、系統流程、已核准的套用、uep 與 personal 一律放行
 （uep 在 lore 有自己的 pending 審核契約，在 dev 維持直接生效）。
 """
 
@@ -10,7 +12,8 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from lore_vault.schema import UEP_PRINCIPAL, WRITE_ORIGIN_UI, Note
+from lore_vault.schema import WRITE_ORIGIN_UI, Note
+from lore_vault.schema.restricted import is_review_exempt
 
 from .types import (
     ACTOR_AGENT,
@@ -27,7 +30,7 @@ def is_governed(actor: Actor, space: str) -> bool:
     """這個寫入者在這個 space 是否受提案政策約束。"""
     return (
         actor.kind == ACTOR_AGENT
-        and actor.principal != UEP_PRINCIPAL
+        and not is_review_exempt(actor.principal)
         and space in SPACES
     )
 

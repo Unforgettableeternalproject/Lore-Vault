@@ -29,6 +29,9 @@ OPENAI_KEY_ENV = "OPENAI_API_KEY"
 API_TOKEN_ENV = "LORE_VAULT_API_TOKEN"
 # U.E.P 專屬憑證（選配）：對應固定的 principal `uep`，受審核契約限制
 UEP_TOKEN_ENV = "LORE_VAULT_UEP_TOKEN"
+# 個人大廳（Utopia）本機收集器的專屬憑證（選配，A25-1）：對應固定的 principal
+# `lobby`，只限 dev space 與白名單端點，寫入仍走待審
+LOBBY_TOKEN_ENV = "LORE_VAULT_LOBBY_TOKEN"
 CF_ACCESS_ID_ENV = "CF_ACCESS_CLIENT_ID"
 CF_ACCESS_SECRET_ENV = "CF_ACCESS_CLIENT_SECRET"
 # D12：單一使用者的 principal 名稱與首次啟動的 UI 管理員
@@ -538,6 +541,18 @@ def uep_token(
     （未設定 = 沒有 uep 這個主體，系統行為與未支援前完全相同）。"""
     env = _merged_environ(os.environ if environ is None else environ, env_file)
     value = env.get(UEP_TOKEN_ENV, "").strip()
+    return Secret(value) if value else None
+
+
+def lobby_token(
+    *,
+    env_file: str | PathLike[str] | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> Secret | None:
+    """個人大廳專屬 bearer token（`LORE_VAULT_LOBBY_TOKEN`）；沒有或空白時回 None
+    （未設定 = 沒有 lobby 這個主體；不會自動產生，啟用要明確設定）。"""
+    env = _merged_environ(os.environ if environ is None else environ, env_file)
+    value = env.get(LOBBY_TOKEN_ENV, "").strip()
     return Secret(value) if value else None
 
 

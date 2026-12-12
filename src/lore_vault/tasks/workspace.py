@@ -28,6 +28,8 @@ from typing import Any
 
 import yaml
 
+from lore_vault.api import task_format as tf
+
 from . import specs
 from .decisions import DECISION_ID, load_decisions
 
@@ -133,7 +135,7 @@ def write_yaml(path: Path, data: Mapping[str, Any]) -> None:
     )
 
 
-_TASK_ITEM = re.compile(r"^\s*[-*]\s+\[([ xX])\](.*)$")
+_TASK_ITEM = tf.TASK_ITEM_RE
 _TASK_HEADING = re.compile(r"^#{2,3}\s+(.*)$")
 # ATX 標題尾端的閉合 `#`（前面要有空白，或整段都是 `#`）：`## A ##` → `A`，`## C#` 不動
 _TASK_HEADING_CLOSE = re.compile(r"(?:^|\s+)#+$")
@@ -152,9 +154,9 @@ def parse_task_groups(text: str) -> list[dict[str, Any]]:
     for line in text.splitlines():
         item = _TASK_ITEM.match(line)
         if item:
-            groups[-1]["items"].append(
-                {"text": item.group(2).strip(), "done": item.group(1) != " "}
-            )
+            # 行尾的 `<!-- u:xxxx -->` 項目 id 註解不算文字（id 見 `/v1/tasks_list`）
+            text_, _ = tf.split_item_id(item.group(2))
+            groups[-1]["items"].append({"text": text_, "done": item.group(1) != " "})
             continue
         heading = _TASK_HEADING.match(line)
         if heading:

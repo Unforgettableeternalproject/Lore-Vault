@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -144,6 +145,37 @@ def bookkeeping(doc: Mapping[str, Any]) -> dict[str, Any]:
 
 def requires_authorization(doc: Mapping[str, Any]) -> bool:
     return _meta(doc).get(REQUIRES_AUTHORIZATION_KEY) is True
+
+
+# ── tasks.md 項目（任務層 `workspace` 與 `/v1/tasks_list` 共用同一份解析）──
+
+# checkbox 行（`-`／`*`，`[ ]`／`[x]`／`[X]`，縮排的巢狀項目也算）
+TASK_ITEM_RE = re.compile(r"^\s*[-*]\s+\[([ xX])\](.*)$")
+# 項目穩定 id：行尾的 `<!-- u:xxxx -->`，xxxx 為 1–32 個英數、`_`、`-`；
+# 沒有註解（或格式不符）的項目 id 為 None，不自動產生、不改寫 tasks.md
+ITEM_ID_RE = re.compile(r"\s*<!--\s*u:([A-Za-z0-9_-]{1,32})\s*-->\s*$")
+
+
+def split_item_id(rest: str) -> tuple[str, str | None]:
+    """checkbox 後的文字 → (去掉 id 註解與前後空白的 text, id 或 None)。"""
+    found = ITEM_ID_RE.search(rest)
+    if found is None:
+        return rest.strip(), None
+    return rest[: found.start()].strip(), found.group(1)
+
+
+def parse_task_items(text: str) -> list[dict[str, Any]]:
+    """tasks.md → 攤平的 `[{"id": str | None, "text": str, "done": bool}]`
+    （階段標題不在這裡處理；項目判定與 `tasks.workspace.parse_task_groups` 同源）。"""
+    items: list[dict[str, Any]] = []
+    for line in text.splitlines():
+        found = TASK_ITEM_RE.match(line)
+        if found:
+            item_text, item_id = split_item_id(found.group(2))
+            items.append(
+                {"id": item_id, "text": item_text, "done": found.group(1) != " "}
+            )
+    return items
 
 
 def is_digest(value: object) -> bool:

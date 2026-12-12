@@ -71,7 +71,8 @@ from lore_vault.recall import recall as recall_service
 from lore_vault.recall.service import DEFAULT_BUDGET as RECALL_DEFAULT_BUDGET
 from lore_vault.recall.service import DEFAULT_LIMIT as RECALL_DEFAULT_LIMIT
 from lore_vault.recall.service import MODE_HYBRID
-from lore_vault.schema import UEP_PRINCIPAL, Vault, canonical_key
+from lore_vault.schema import Vault, canonical_key
+from lore_vault.schema.restricted import RESTRICTED, restricted_of
 from lore_vault.storage import document_index as storage_document_index
 from lore_vault.storage import documents as storage_documents
 from lore_vault.storage import enrichment as storage_enrichment
@@ -93,6 +94,7 @@ from lore_vault.storage.vaults import (
     validate_space,
 )
 
+from .auth import app_route_paths
 from .errors import (
     AuthorizationWriteForbidden,
     DocumentsNotConfigured,
@@ -102,6 +104,7 @@ from .errors import (
     error_body,
 )
 from .principals import AUTH_UI, actor_of, auth_method_of, principal_of
+from .settings import configured_restricted
 from .state import AppState
 from .tasks_admin import AUTHORIZATION_PREFIX as AUTHORIZATION_KEY_PREFIX
 from .tasks_admin import CHANGE_PREFIX as CHANGE_KEY_PREFIX
@@ -524,6 +527,16 @@ def status_(
                     "episodes_ingest": cfg.episodes.ingest,
                     # notes.principal_agreement：設定值與既有 note 是否一致（D12）
                     "principal": state.settings.principal,
+                    # auth.principals：受限 principal 的憑證設定、已登記與白名單路由對帳
+                    "restricted_configured": configured_restricted(state.settings),
+                    "restricted_registered": sorted(
+                        getattr(request.app.state, "restricted_registered", ())
+                    ),
+                    "app_paths": sorted(app_route_paths(request.app)),
+                    # 認證中介層實際生效的白名單（表內 paths 是唯一來源）
+                    "restricted_paths": {
+                        name: sorted(spec.paths) for name, spec in RESTRICTED.items()
+                    },
                 },
                 resources={"db": conn},
             )
@@ -537,8 +550,8 @@ def status_(
         schema = {"version": current_version(conn), "expected": SCHEMA_VERSION}
     worker = state.worker_status()
     doc_worker = state.documents_worker_status()
-    if principal_of(request) == UEP_PRINCIPAL:
-        # uep 只拿健康摘要：不含 doctor 明細與跨 space 的統計
+    if restricted_of(principal_of(request)) is not None:
+        # 受限 principal（uep）只拿健康摘要：不含 doctor 明細與跨 space 的統計
         return {
             "ok": report.ok
             and not worker.get("fatal_error")

@@ -24,6 +24,7 @@ from starlette.types import Scope
 from lore_vault.config import Secret
 from lore_vault.proposals.types import Actor
 from lore_vault.schema import DEFAULT_PRINCIPAL
+from lore_vault.schema.restricted import restricted_of
 
 SCOPE_KEY = "lore_principal"
 # 認證方式（D13：執行期設定只允許 UI session）與 UI 登入者的顯示名稱（稽核用）
@@ -54,6 +55,10 @@ class Principals:
     @classmethod
     def single(cls, token: Secret, principal: str = DEFAULT_PRINCIPAL) -> Principals:
         return cls([(token, principal)])
+
+    def restricted_names(self) -> list[str]:
+        """表內的受限 principal 名稱（`schema.restricted`），已排序。"""
+        return sorted(p for _, p in self._table if restricted_of(p) is not None)
 
     def match(self, provided: bytes) -> str | None:
         found: str | None = None

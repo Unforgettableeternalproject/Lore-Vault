@@ -74,8 +74,13 @@ def snapshot_dir(tmp_path) -> Path:
 def add_vault(db_path: Path, key: str, display: str | None = None, aliases=()) -> None:
     conn = connect(db_path)
     try:
-        upsert_vault(
-            conn, Vault(key=key, display=display or key, aliases=tuple(aliases))
+        vault = Vault(key=key, display=display or key, aliases=tuple(aliases))
+        upsert_vault(conn, vault)
+        # 新建 repo dev vault 預設已啟用任務層（A25 (2)）；任務層測試的基準是
+        # 「尚未啟用」，這裡移除預設索引
+        conn.execute(
+            "DELETE FROM sidecar_blobs WHERE vault = ? AND key = 'task-index'",
+            (vault.key,),
         )
     finally:
         conn.close()

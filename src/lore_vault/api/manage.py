@@ -766,6 +766,7 @@ def document_retry(request: Request, req: DocumentRetryRequest) -> dict[str, Any
 @router.post("/concept_query")
 def concept_query(request: Request, req: ConceptQueryRequest) -> dict[str, Any]:
     """concept metadata 與 statement；不含 probe／why／evidence 等引用對話欄位。"""
+    review_service.check_uep_space(principal_of(request), req.space)
     cursor = _decode_cursor(req.cursor, 2)
     with _state(request).connection() as conn:
         items, next_cursor = store.query_concepts(
@@ -826,6 +827,7 @@ def concept_graph(request: Request, req: ConceptGraphRequest) -> dict[str, Any]:
 @router.post("/concept_scopes")
 def concept_scopes(request: Request, req: ConceptScopesRequest) -> dict[str, Any]:
     """各 scope 的 concept 筆數（UI 的 scope 下拉選單；唯讀）。"""
+    review_service.check_uep_space(principal_of(request), req.space)
     with _state(request).connection() as conn:
         scopes = store.concept_scopes(
             conn,

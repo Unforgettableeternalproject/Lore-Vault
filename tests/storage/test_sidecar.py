@@ -28,6 +28,23 @@ DEV = "folder/side"
 KEY = "tasks-snapshot"
 
 
+@pytest.fixture
+def add_vault(conn):
+    """側載層測試用的 vault：新建 repo dev vault 預設帶任務層索引（A25 (2)），
+    這裡移除，讓筆數與版本斷言只看測試自己寫的列。"""
+
+    def add(key: str, *, aliases: tuple[str, ...] = (), kind: str = "repo") -> str:
+        vault = Vault(key=key, display=key, kind=kind, aliases=aliases)
+        upsert_vault(conn, vault)
+        conn.execute(
+            "DELETE FROM sidecar_blobs WHERE vault = ? AND key = 'task-index'",
+            (vault.key,),
+        )
+        return vault.key
+
+    return add
+
+
 def _doctor(conn, name: str = "sidecar.orphans"):
     report = default_registry().run(
         DoctorContext(resources={"db": conn}), categories=["sidecar"]
@@ -91,7 +108,7 @@ def test_v18_adds_version_and_existing_rows_start_at_one(tmp_path):
         assert _doctor(raw, "sidecar.version_conflict_integrity").status.value == (
             "skipped"
         )
-        assert migrate(raw) == SCHEMA_VERSION == 20
+        assert migrate(raw) == SCHEMA_VERSION == len(MIGRATIONS)
         assert sidecar.has_version_column(raw)
         blob = sidecar.get(raw, "folder/x", "tasks-snapshot", space="dev")
         assert (blob.version, blob.content) == (1, b"{}")

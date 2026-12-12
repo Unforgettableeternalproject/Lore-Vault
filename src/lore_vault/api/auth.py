@@ -17,11 +17,17 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from lore_vault.config import Secret
-from lore_vault.schema import UEP_PRINCIPAL
+from lore_vault.schema.restricted import (  # noqa: F401 - UEP_ALLOWED_PATHS 為既有匯出
+    UEP_ALLOWED_PATHS,
+    RestrictedPrincipal,
+    restricted_of,
+)
 
 from .principals import AUTH_UI, Principals, set_principal
 from .ui_auth import UiAuth, has_ui_header, read_cookie
@@ -40,30 +46,33 @@ CSRF_BODY = {
 }
 
 
-# uep 的 token 只能打這些端點（其餘一律 403 `uep_endpoint_forbidden`）：
-# 不含 undelete、文件上傳／刪除／復原、建 vault、墓碑、設定、任務層側載、快照與審核。
-# space 限制（只能 dev／lore）在各端點的處理函式內檢查
-UEP_ALLOWED_PATHS = frozenset(
-    {
-        "/mcp",
-        "/v1/vault_resolve",
-        "/v1/recall",
-        "/v1/ask",
-        "/v1/get",
-        "/v1/list",
-        "/v1/write",
-        "/v1/update",
-        "/v1/note_delete",
-        "/v1/status",
-        "/v1/document_download",
+def forbidden_body(spec: RestrictedPrincipal) -> dict[str, dict[str, str]]:
+    return {
+        "error": {
+            "code": spec.forbidden_code,
+            "message": f"{spec.name} 憑證不可使用此端點",
+        }
     }
-)
-UEP_FORBIDDEN_BODY = {
-    "error": {
-        "code": "uep_endpoint_forbidden",
-        "message": "uep 憑證不可使用此端點",
-    }
-}
+
+
+def app_route_paths(app: Any) -> set[str]:
+    """app 實際註冊的路由路徑（含 `include_router` 掛入的；新版 FastAPI 以延遲包裝
+    保存被掛入的 router，所以要往裡走，加上掛入時的 prefix）。doctor 對帳白名單用。"""
+    found: set[str] = set()
+
+    def walk(routes: Any, prefix: str) -> None:
+        for route in routes:
+            inner = getattr(route, "original_router", None)
+            if inner is not None:
+                context = getattr(route, "include_context", None)
+                walk(inner.routes, prefix + (getattr(context, "prefix", "") or ""))
+                continue
+            path = getattr(route, "path", None)
+            if isinstance(path, str):
+                found.add(prefix + path)
+
+    walk(app.routes, "")
+    return found
 
 
 def is_public_path(path: str) -> bool:
@@ -128,12 +137,13 @@ class BearerAuthMiddleware:
                 self._principals.match(provided) if provided is not None else None
             )
             if principal is not None:
+                spec = restricted_of(principal)
                 if (
-                    principal == UEP_PRINCIPAL
+                    spec is not None
                     and scope["type"] == "http"
-                    and scope["path"].rstrip("/") not in UEP_ALLOWED_PATHS
+                    and scope["path"].rstrip("/") not in spec.paths
                 ):
-                    response = JSONResponse(UEP_FORBIDDEN_BODY, status_code=403)
+                    response = JSONResponse(forbidden_body(spec), status_code=403)
                     await response(scope, receive, send)
                     return
                 set_principal(scope, principal)

@@ -42,14 +42,28 @@ TASK_KEYS = (
 
 
 @pytest.fixture
-def clients(open_client):  # noqa: F811
+def clients(open_client, db_path):  # noqa: F811
     bearer, ui = open_client(_config())
     for key, aliases in ((VAULT, [ALIAS]), (OTHER, [])):
         resp = bearer.post(
             "/v1/vaults", json={"key": key, "display": key, "aliases": aliases}
         )
         assert resp.status_code == 201, resp.text
+    # 新建 repo dev vault 預設已啟用任務層（A25 (2)）；這組測試要的是「尚未啟用」
+    drop_default_index(db_path, VAULT, OTHER)
     return bearer, ui
+
+
+def drop_default_index(db_path, *vaults: str) -> None:
+    conn = connect(db_path)
+    try:
+        for vault in vaults:
+            conn.execute(
+                "DELETE FROM sidecar_blobs WHERE vault = ? AND key = ?",
+                (vault, tf.INDEX_KEY),
+            )
+    finally:
+        conn.close()
 
 
 def enable(client, vault: str = VAULT, **body):
@@ -132,10 +146,12 @@ def test_remote_sync_off_rejects_enable_and_disable(open_client, db_path):  # no
     assert bearer.post("/v1/vaults", json={"key": VAULT, "display": VAULT}).is_success
     _error(enable(ui), 403, "tasks_remote_sync_disabled")
     _error(disable(ui), 403, "tasks_remote_sync_disabled")
-    assert stored(db_path, tf.INDEX_KEY) is None
+    # 預設啟用（A25 (2)）直接寫側載表、不受 remote_sync 開關影響；
+    # 開關只擋 enable／disable
+    assert stored(db_path, tf.INDEX_KEY).content == tf.encode(tf.empty_index())
     data = ok(status(ui))
     assert data["remote_sync"] is False
-    assert data["vaults"][0]["enabled"] is False
+    assert data["vaults"][0]["enabled"] is True
 
 
 # ── 啟用（冪等）與狀態 ────────────────────────────────────────────────

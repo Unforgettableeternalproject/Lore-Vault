@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING
 
 from lore_vault.config import (
     API_TOKEN_ENV,
+    LOBBY_TOKEN_ENV,
     UEP_TOKEN_ENV,
     Config,
     ConfigError,
@@ -26,13 +27,15 @@ from lore_vault.config import (
     api_token,
     configured_principal,
     load_config,
+    lobby_token,
     openai_api_key,
     uep_token,
 )
 from lore_vault.enrich.clients import Transport
 from lore_vault.enrich.worker import EnrichWorker
 from lore_vault.recall.embedder import Embedder
-from lore_vault.schema import DEFAULT_PRINCIPAL
+from lore_vault.schema import DEFAULT_PRINCIPAL, UEP_PRINCIPAL
+from lore_vault.schema.restricted import LOBBY_PRINCIPAL
 
 from .bootstrap import ensure_api_token, secrets_dir_for
 
@@ -88,6 +91,8 @@ class ApiSettings:
     principal: str = DEFAULT_PRINCIPAL
     # U.E.P 專屬 token（選配）：對應固定 principal `uep`；None = 不啟用
     uep_token: Secret | None = None
+    # 個人大廳專屬 token（選配）：對應固定 principal `lobby`；None = 不啟用
+    lobby_token: Secret | None = None
     # 首次啟動建立 UI 管理員（D12）。只有 `load_settings()`（正式啟動路徑）打開；
     # 直接建構設定的測試預設不建，避免憑空多一個帳號
     bootstrap_admin: bool = False
@@ -127,16 +132,34 @@ class ApiSettings:
         return self.config.api.embedding_warmup
 
 
-def validate_uep_token(token: Secret | None) -> Secret | None:
+def _validate_optional_token(token: Secret | None, env_name: str) -> Secret | None:
     """未設定回 None；設定了就套用與主 token 相同的長度與空白規則。"""
     if token is None:
         return None
     value = token.reveal()
     if len(value) < MIN_TOKEN_LENGTH:
-        raise ConfigError(f"{UEP_TOKEN_ENV} 太短，至少 {MIN_TOKEN_LENGTH} 個字元")
+        raise ConfigError(f"{env_name} 太短，至少 {MIN_TOKEN_LENGTH} 個字元")
     if any(ch.isspace() for ch in value):
-        raise ConfigError(f"{UEP_TOKEN_ENV} 不可包含空白字元")
+        raise ConfigError(f"{env_name} 不可包含空白字元")
     return token
+
+
+def validate_uep_token(token: Secret | None) -> Secret | None:
+    return _validate_optional_token(token, UEP_TOKEN_ENV)
+
+
+def validate_lobby_token(token: Secret | None) -> Secret | None:
+    return _validate_optional_token(token, LOBBY_TOKEN_ENV)
+
+
+def configured_restricted(settings: ApiSettings) -> list[str]:
+    """設定了專屬憑證的受限 principal 名稱（doctor 與 app 登記對帳用；不含 token）。"""
+    names = []
+    if settings.uep_token is not None:
+        names.append(UEP_PRINCIPAL)
+    if settings.lobby_token is not None:
+        names.append(LOBBY_PRINCIPAL)
+    return names
 
 
 def validate_token(token: Secret | None) -> Secret:
@@ -183,6 +206,9 @@ def load_settings(
         openai_key=openai_api_key(env_file=env_file, environ=environ),
         principal=principal,
         uep_token=validate_uep_token(uep_token(env_file=env_file, environ=environ)),
+        lobby_token=validate_lobby_token(
+            lobby_token(env_file=env_file, environ=environ)
+        ),
         bootstrap_admin=True,
         admin_user=admin_user,
         admin_password=admin_password,

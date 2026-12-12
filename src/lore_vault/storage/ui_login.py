@@ -30,6 +30,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from lore_vault.schema.restricted import RESERVED_NAMES
+
 from .checks import Reconciliation
 from .db import transaction
 from .timeutil import format_utc
@@ -42,8 +44,9 @@ MAX_FAILURES = 3
 MIN_PASSWORD_LENGTH = 12
 # 密碼上限：擋掉拿超長輸入耗 CPU（scrypt 會先對密碼做 PBKDF2）
 MAX_PASSWORD_LENGTH = 1024
-# 保留給 U.E.P 專屬憑證的 principal（schema.UEP_PRINCIPAL），UI 帳號不可使用
+# 保留給受限憑證的 principal（schema.restricted：uep、lobby），UI 帳號不可使用
 RESERVED_USERNAME = "uep"
+RESERVED_USERNAMES = RESERVED_NAMES
 USERNAME_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 # 紀錄裡「嘗試的 username」是未認證輸入：去控制字元並截斷
 LOG_USERNAME_MAX = 64
@@ -129,9 +132,10 @@ def validate_username(username: str) -> str:
         raise AccountError(
             f"username 必須是 1～64 個英數字或 . _ -（開頭為英數字），得到 {username!r}"
         )
-    if username.casefold() == RESERVED_USERNAME:
+    if username.casefold() in RESERVED_USERNAMES:
         raise AccountError(
-            f"username {username!r} 是 U.E.P 憑證的保留名稱（principal uep），不可建立"
+            f"username {username!r} 是受限憑證的保留名稱"
+            f"（principal {username.casefold()}），不可建立"
         )
     return username
 

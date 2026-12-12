@@ -1079,7 +1079,7 @@ def test_migration_v20_defaults_existing_notes_to_agent(tmp_path):
             "updated_by_principal) VALUES ('n1', 'folder/a', 't', 'b', "
             "'2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', 'owner', 'owner')"
         )
-        assert migrate(raw) == len(MIGRATIONS) == 20
+        assert migrate(raw) == len(MIGRATIONS)
         assert raw.execute("SELECT write_origin FROM notes").fetchone()[0] == "agent"
         assert raw.execute("SELECT count(*) FROM review_proposals").fetchone()[0] == 0
     finally:

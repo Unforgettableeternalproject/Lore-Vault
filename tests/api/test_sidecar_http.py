@@ -247,7 +247,8 @@ def test_vault_delete_removes_sidecar_and_doctor_stays_green(ui_client):
     create_vault(ui_client, DEV)
     put(ui_client)
     result = _confirm(ui_client, "/v1/vault_delete", space="dev", key=DEV)
-    assert result["planned"]["plan"]["counts"]["sidecar_blobs"] == 1
+    # put 的一列 + 預設任務層索引
+    assert result["planned"]["plan"]["counts"]["sidecar_blobs"] == 2
     assert _doctor_status(ui_client, "sidecar.orphans") == "pass"
     assert get(ui_client, vault=None).json() == {"items": []}
     # 同 key 重建後不會讀到舊內容
