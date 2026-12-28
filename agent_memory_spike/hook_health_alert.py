@@ -72,6 +72,17 @@ def _age_days(path: Path) -> float | None:
         return None
 
 
+def _episode_age_days() -> float | None:
+    """最近一次收料距今幾天，看最新的語料檔。
+
+    不能看目錄 mtime：那只在新增／刪除檔案時更新，續用既有 session 的追加寫入
+    不會反映。還沒有任何語料檔時才退回看目錄。
+    """
+    ages = [age for path in EPISODE_DIR.glob("*.jsonl")
+            if (age := _age_days(path)) is not None]
+    return min(ages) if ages else _age_days(EPISODE_DIR)
+
+
 def _newest_pipeline_log() -> tuple[Path | None, float | None]:
     try:
         logs = sorted(LOG_DIR.glob("pipeline-*.log"))
@@ -214,7 +225,7 @@ def collect_alerts() -> list[str]:
 
     # 3. 收料有沒有停。Stop hook 掛掉的話語料就此凍結，
     #    而下游的一切（蒸餾、校準、注入）都還會用舊資料照常運作
-    age = _age_days(EPISODE_DIR)
+    age = _episode_age_days()
     if age is not None and age > STALE_EPISODE_DAYS:
         alerts.append(f"語料已 {age:.0f} 天沒有新增，Stop hook 可能沒在跑")
 

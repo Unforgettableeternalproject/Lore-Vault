@@ -192,6 +192,26 @@ def test_frozen_corpus_is_reported(work):
     assert any("Stop hook" in a for a in health.collect_alerts())
 
 
+def _episode(work, name: str, days: float) -> None:
+    path = work / "episodes" / name
+    path.write_text("{}\n", encoding="utf-8")
+    _aged(path, days)
+
+
+def test_append_to_existing_session_counts_as_fresh(work):
+    """續用舊 session 只會追加既有檔，目錄 mtime 不動——不能因此誤報收料停了。"""
+    _episode(work, "old.jsonl", health.STALE_EPISODE_DAYS + 5)
+    _episode(work, "resumed.jsonl", 0)
+    _aged(work / "episodes", health.STALE_EPISODE_DAYS + 1)
+    assert health.collect_alerts() == []
+
+
+def test_frozen_episode_files_are_reported_even_if_dir_is_fresh(work):
+    """目錄剛被動過（例如刪檔）不代表有收料，要看語料檔本身。"""
+    _episode(work, "old.jsonl", health.STALE_EPISODE_DAYS + 1)
+    assert any("Stop hook" in a for a in health.collect_alerts())
+
+
 def test_silent_injection_is_reported(work):
     _aged(work / "injections.jsonl", health.SILENT_INJECT_DAYS + 1)
     assert any("記憶被注入" in a for a in health.collect_alerts())
