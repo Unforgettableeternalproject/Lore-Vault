@@ -139,6 +139,7 @@ def test_unlock_resets_and_logs(account):
     assert (status.locked, status.failures, status.remaining) == (False, 0, 3)
     log = ui_login.login_log(account, limit=2)
     assert log[0] == {
+        "seq": log[1]["seq"] + 1,
         "at": "2026-09-26T15:00:00.000Z",
         "ip": "cli",
         "username": None,

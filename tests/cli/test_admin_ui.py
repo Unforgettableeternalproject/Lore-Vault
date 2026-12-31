@@ -132,7 +132,7 @@ def test_lock_status_log_and_unlock(db):
     code, log = _run(db, "ui-login-log", "--limit", "2")
     assert code == 0 and len(log["items"]) == 2
     assert log["items"][0]["ip"] == "1.2.3.4"
-    assert set(log["items"][0]) == {"at", "ip", "username", "result"}
+    assert set(log["items"][0]) == {"seq", "at", "ip", "username", "result"}
 
     code, dry = _run(db, "ui-unlock")
     assert code == 0 and dry["mode"] == "dry_run" and dry["locked"] is True

@@ -25,6 +25,9 @@ LOBBY_PRINCIPAL = "lobby"
 # 路徑為 `/mcp` 或 `/v1/...`（不含結尾斜線）
 TASKS_LIST_PATH = "/v1/tasks_list"
 TASKS_TOGGLE_PATH = "/v1/tasks_toggle"
+ETERNITY_PRINCIPAL = "eternity"
+UI_LOGIN_LOG_PATH = "/v1/ui_login_log"
+UI_UNLOCK_PATH = "/v1/ui_unlock"
 
 
 @dataclass(frozen=True)
@@ -93,7 +96,17 @@ LOBBY = RestrictedPrincipal(
     token_env="LORE_VAULT_LOBBY_TOKEN",
 )
 
-RESTRICTED: dict[str, RestrictedPrincipal] = {p.name: p for p in (UEP, LOBBY)}
+# eternity（Eternity 後台）：只能查登入鎖定狀態與紀錄、解鎖；沒有任何 space，
+# 拿不到記憶內容
+ETERNITY = RestrictedPrincipal(
+    name=ETERNITY_PRINCIPAL,
+    paths=frozenset({UI_LOGIN_LOG_PATH, UI_UNLOCK_PATH}),
+    spaces=(),
+    review_exempt=False,
+    token_env="LORE_VAULT_ETERNITY_TOKEN",
+)
+
+RESTRICTED: dict[str, RestrictedPrincipal] = {p.name: p for p in (UEP, LOBBY, ETERNITY)}
 # 保留名稱：一般 principal 與 UI 帳號不可使用（比對一律 casefold）
 RESERVED_NAMES = frozenset(RESTRICTED)
 

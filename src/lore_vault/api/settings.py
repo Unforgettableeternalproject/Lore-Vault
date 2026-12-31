@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING
 
 from lore_vault.config import (
     API_TOKEN_ENV,
+    ETERNITY_TOKEN_ENV,
     LOBBY_TOKEN_ENV,
     UEP_TOKEN_ENV,
     Config,
@@ -26,6 +27,7 @@ from lore_vault.config import (
     admin_credentials,
     api_token,
     configured_principal,
+    eternity_token,
     load_config,
     lobby_token,
     openai_api_key,
@@ -35,7 +37,7 @@ from lore_vault.enrich.clients import Transport
 from lore_vault.enrich.worker import EnrichWorker
 from lore_vault.recall.embedder import Embedder
 from lore_vault.schema import DEFAULT_PRINCIPAL, UEP_PRINCIPAL
-from lore_vault.schema.restricted import LOBBY_PRINCIPAL
+from lore_vault.schema.restricted import ETERNITY_PRINCIPAL, LOBBY_PRINCIPAL
 
 from .bootstrap import ensure_api_token, secrets_dir_for
 
@@ -93,6 +95,8 @@ class ApiSettings:
     uep_token: Secret | None = None
     # 個人大廳專屬 token（選配）：對應固定 principal `lobby`；None = 不啟用
     lobby_token: Secret | None = None
+    # Eternity 後台專屬 token（選配）：對應固定 principal `eternity`；None = 不啟用
+    eternity_token: Secret | None = None
     # 首次啟動建立 UI 管理員（D12）。只有 `load_settings()`（正式啟動路徑）打開；
     # 直接建構設定的測試預設不建，避免憑空多一個帳號
     bootstrap_admin: bool = False
@@ -152,6 +156,10 @@ def validate_lobby_token(token: Secret | None) -> Secret | None:
     return _validate_optional_token(token, LOBBY_TOKEN_ENV)
 
 
+def validate_eternity_token(token: Secret | None) -> Secret | None:
+    return _validate_optional_token(token, ETERNITY_TOKEN_ENV)
+
+
 def configured_restricted(settings: ApiSettings) -> list[str]:
     """設定了專屬憑證的受限 principal 名稱（doctor 與 app 登記對帳用；不含 token）。"""
     names = []
@@ -159,6 +167,8 @@ def configured_restricted(settings: ApiSettings) -> list[str]:
         names.append(UEP_PRINCIPAL)
     if settings.lobby_token is not None:
         names.append(LOBBY_PRINCIPAL)
+    if settings.eternity_token is not None:
+        names.append(ETERNITY_PRINCIPAL)
     return names
 
 
@@ -208,6 +218,9 @@ def load_settings(
         uep_token=validate_uep_token(uep_token(env_file=env_file, environ=environ)),
         lobby_token=validate_lobby_token(
             lobby_token(env_file=env_file, environ=environ)
+        ),
+        eternity_token=validate_eternity_token(
+            eternity_token(env_file=env_file, environ=environ)
         ),
         bootstrap_admin=True,
         admin_user=admin_user,

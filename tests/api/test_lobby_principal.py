@@ -440,7 +440,7 @@ def _doctor(**settings):
 
 
 def _good(**override):
-    paths = set(restricted.UEP.paths) | set(restricted.LOBBY.paths)
+    paths = {p for spec in restricted.RESTRICTED.values() for p in spec.paths}
     base = {
         "restricted_configured": ["lobby", "uep"],
         "restricted_registered": ["lobby", "uep"],
@@ -495,7 +495,7 @@ def test_doctor_fails_when_lobby_rules_are_loosened(monkeypatch, mutation):
     loosened = dataclasses.replace(restricted.LOBBY, **mutation)
     monkeypatch.setattr(restricted, "LOBBY", loosened)
     monkeypatch.setitem(restricted.RESTRICTED, "lobby", loosened)
-    paths = set(restricted.UEP.paths) | set(restricted.LOBBY.paths) | {"/v1/blob_put"}
+    paths = set(_good()["app_paths"]) | {"/v1/blob_put"}
     result = _doctor(**_good(app_paths=sorted(paths | {"/v1/note_delete"})))
     assert result["status"] == "fail", result
 

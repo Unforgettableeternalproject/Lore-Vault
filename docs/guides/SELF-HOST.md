@@ -34,6 +34,7 @@
 | `LORE_VAULT_BIND`／`LORE_VAULT_PORT` | `127.0.0.1`／`5056` | 主機發布位址 |
 | `LORE_VAULT_API_TOKEN` | 自動產生 | bearer token；未設時首次啟動產生，存 `/data/secrets/api-token` |
 | `LORE_VAULT_UEP_TOKEN` | （無，不啟用） | U.E.P 專屬 bearer token，對應固定 principal `uep`；至少 16 字元，不可與 `LORE_VAULT_API_TOKEN` 相同。見下方「U.E.P 寫入審核」 |
+| `LORE_VAULT_ETERNITY_TOKEN` | （無，不啟用） | Eternity 後台專屬 bearer token，對應固定 principal `eternity`，只能查 UI 登入鎖定狀態／登入紀錄與解鎖（`/v1/ui_login_log`、`/v1/ui_unlock`）；至少 16 字元，不可與其他 token 相同 |
 | `LORE_VAULT_PRINCIPAL` | `owner` | 單一使用者的名稱，寫入紀錄的擁有者；啟用後不要再改 |
 | `LORE_VAULT_ADMIN_USER`／`LORE_VAULT_ADMIN_PASSWORD` | 同 principal／自動產生 | UI 管理員；只在還沒有任何 UI 帳號時建立 |
 | `OPENAI_API_KEY` | （無） | `ask` 與摘要；未設時這兩項不可用 |

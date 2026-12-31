@@ -8,14 +8,15 @@
 - 失敗計數是**全域**的（不分來源 IP）：累計 `MAX_FAILURES` 次即鎖定；鎖定後所有
   登入一律拒絕（含正確密碼，而且不再做密碼比對），只能人工 `unlock` 解除
 - 未鎖定時，失敗計數在 Asia/Taipei 換日後歸零（惰性：下次嘗試或查詢時依日期判斷）。
-  鎖定不因換日解除。登入成功**不**歸零計數（只有換日與人工解鎖會歸零）
+  鎖定不因換日解除。未鎖定時登入成功也會歸零計數
 - 狀態存在 DB：服務重啟不解鎖、不歸零
 - 每次嘗試記一列 `ui_login_log`（時間、來源 IP、嘗試的 username、結果），不記密碼；
   超過保留天數的紀錄在服務啟動與每次嘗試時清除
 
 呼叫端（HTTP 登入端點）必須把一次嘗試序列化（同一時間只跑一個 `attempt_login`）；
 這裡另在寫入交易內重讀狀態，並行時也不會讓鎖定後的比對結果生效。
-查詢與解鎖（`lock_status`／`unlock`／`login_log`）供 CLI 與日後的 HTTP 管理端點共用。
+查詢與解鎖（`lock_status`／`unlock`／`login_log`）供 CLI 與 HTTP 管理端點
+（`api.login_admin`）共用。
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ import re
 import secrets
 import sqlite3
 import unicodedata
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -44,7 +46,7 @@ MAX_FAILURES = 3
 MIN_PASSWORD_LENGTH = 12
 # 密碼上限：擋掉拿超長輸入耗 CPU（scrypt 會先對密碼做 PBKDF2）
 MAX_PASSWORD_LENGTH = 1024
-# 保留給受限憑證的 principal（schema.restricted：uep、lobby），UI 帳號不可使用
+# 保留給受限憑證的 principal（schema.restricted：uep、lobby、eternity），UI 帳號不可使用
 RESERVED_USERNAME = "uep"
 RESERVED_USERNAMES = RESERVED_NAMES
 USERNAME_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
@@ -54,6 +56,17 @@ DISPLAY_MAX = 100
 DEFAULT_RETENTION_DAYS = 90.0
 
 RESULTS = ("success", "bad_credentials", "locked", "no_account", "unlock")
+
+
+class DailyUnlockLimitReached(Exception):
+    """當日（Asia/Taipei）的遠端解鎖次數已達上限。"""
+
+    def __init__(self, limit: int, retry_after: int) -> None:
+        super().__init__(
+            f"今日解鎖次數已達上限 {limit} 次（Asia/Taipei 換日後重置）；"
+            "需要時在主機以 `cli.admin ui-unlock --yes` 解鎖"
+        )
+        self.retry_after = retry_after
 
 
 class AccountError(ValueError):
@@ -293,11 +306,39 @@ def lock_status(conn: sqlite3.Connection, now: datetime) -> LockStatus:
     return _status(conn, now)
 
 
+def _day_start(now: datetime) -> datetime:
+    return now.astimezone(TAIPEI).replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+def remote_unlocks_today(conn: sqlite3.Connection, now: datetime) -> int:
+    """當日的遠端解鎖次數：有記操作者的 `unlock` 紀錄（主機 CLI 的沒有，不計）。"""
+    row = conn.execute(
+        "SELECT count(*) FROM ui_login_log "
+        "WHERE result = 'unlock' AND username IS NOT NULL AND at >= ?",
+        (format_utc(_day_start(now)),),
+    ).fetchone()
+    return int(row[0])
+
+
 def unlock(
-    conn: sqlite3.Connection, *, now: datetime, source: str = "cli"
+    conn: sqlite3.Connection,
+    *,
+    now: datetime,
+    source: str = "cli",
+    operator: str | None = None,
+    daily_limit: int | None = None,
 ) -> dict[str, Any]:
-    """人工解鎖並歸零失敗計數，寫一筆 `unlock` 紀錄；回傳解鎖前的狀態。"""
+    """人工解鎖並歸零失敗計數，寫一筆 `unlock` 紀錄；回傳解鎖前的狀態。
+
+    `source` 記在紀錄的 ip 欄；`operator`（操作者識別）記在 username 欄。
+    `daily_limit` 給遠端呼叫端用：當日遠端解鎖達上限時拋 `DailyUnlockLimitReached`，
+    不做任何變更（檢查與寫入在同一個交易內）。"""
     with transaction(conn):
+        if daily_limit is not None and (remote_unlocks_today(conn, now) >= daily_limit):
+            wait = _day_start(now) + timedelta(days=1) - now
+            raise DailyUnlockLimitReached(
+                daily_limit, max(1, int(wait.total_seconds()))
+            )
         before = _status(conn, now)
         conn.execute(
             "INSERT OR REPLACE INTO ui_login_state "
@@ -305,7 +346,8 @@ def unlock(
             "VALUES (1, 0, NULL, NULL, ?)",
             (format_utc(now),),
         )
-        _log(conn, now, source, None, "unlock")
+        who = None if operator is None else _sanitize(operator)
+        _log(conn, now, source, who, "unlock")
     return {"was_locked": before.locked, "before": before.to_dict()}
 
 
@@ -421,13 +463,47 @@ def attempt_login(
 # ── 查詢 ────────────────────────────────────────────────────────────
 
 
-def login_log(conn: sqlite3.Connection, *, limit: int = 50) -> list[dict[str, Any]]:
-    """最近的登入紀錄（新到舊）。"""
+def _printable(value: str | None) -> str | None:
+    """去掉控制字元、行分隔、方向控制與零寬字元（紀錄裡是未認證輸入）。"""
+    if value is None:
+        return None
+    return "".join(ch for ch in value if ch.isprintable())
+
+
+def login_log(
+    conn: sqlite3.Connection,
+    *,
+    limit: int = 50,
+    since: datetime | None = None,
+    until: datetime | None = None,
+    before_seq: int | None = None,
+    results: Sequence[str] | None = None,
+) -> list[dict[str, Any]]:
+    """最近的登入紀錄（新到舊）。`since` 含、`until` 不含，需帶時區；`before_seq`
+    只取序號更小（更舊）的列；`results` 只取這些結果。"""
+    clauses: list[str] = []
+    params: list[Any] = []
+    # `at` 是固定格式的 UTC 字串，字串比較即時間比較
+    if since is not None:
+        clauses.append("at >= ?")
+        params.append(format_utc(since))
+    if until is not None:
+        clauses.append("at < ?")
+        params.append(format_utc(until))
+    if before_seq is not None:
+        clauses.append("seq < ?")
+        params.append(before_seq)
+    if results:
+        clauses.append(f"result IN ({', '.join('?' * len(results))})")
+        params.extend(results)
+    # 子句都是上面的固定字串，值一律走參數
+    where = f"WHERE {' AND '.join(clauses)} " if clauses else ""
     rows = conn.execute(
-        "SELECT at, ip, username, result FROM ui_login_log ORDER BY seq DESC LIMIT ?",
-        (limit,),
+        f"SELECT seq, at, ip, username, result FROM ui_login_log {where}"
+        "ORDER BY seq DESC LIMIT ?",
+        (*params, limit),
     ).fetchall()
-    return [dict(r) for r in rows]
+    return [{**dict(r), "username": _printable(r["username"])} for r in rows]
 
 
 def lock_check(conn: sqlite3.Connection, *, now: datetime) -> Reconciliation:
@@ -449,6 +525,7 @@ def lock_check(conn: sqlite3.Connection, *, now: datetime) -> Reconciliation:
         "failures_24h": counts.get("bad_credentials", 0),
         "locked_attempts_24h": counts.get("locked", 0),
         "success_24h": counts.get("success", 0),
+        "remote_unlocks_today": remote_unlocks_today(conn, now),
     }
     tail = f"近 24 小時失敗 {data['failures_24h']} 次"
     if status.locked:
