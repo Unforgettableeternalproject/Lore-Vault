@@ -167,6 +167,9 @@ def test_openapi_is_served_behind_auth(anon):
         "/v1/proposal_status",
         "/v1/tasks_list",
         "/v1/tasks_toggle",
+        # Eternity 後台的 UI 登入管理（只收 eternity 專屬憑證）
+        "/v1/ui_login_log",
+        "/v1/ui_unlock",
     } == paths
 
 

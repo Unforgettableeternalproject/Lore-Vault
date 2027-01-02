@@ -136,6 +136,26 @@ class UiSessionRequired(Exception):
     """只允許以 UI 登入（session cookie）操作的管理端點，收到 bearer 請求。"""
 
 
+class EternityTokenRequired(Exception):
+    """只收 `eternity` 專屬憑證的端點收到其他身分的請求。"""
+
+
+class UnlockRemoteDisabled(Exception):
+    """`ui.unlock_daily_limit = 0`：遠端解鎖停用，等待或重試都不會成功。"""
+
+
+class UnlockRateLimited(Exception):
+    """`/v1/ui_unlock` 超過次數上限：短窗口 `unlock_rate_limited`、每日
+    `unlock_daily_limit_reached`。"""
+
+    def __init__(
+        self, message: str, retry_after: int, code: str = "unlock_rate_limited"
+    ) -> None:
+        super().__init__(message)
+        self.retry_after = retry_after
+        self.code = code
+
+
 class ConfirmPlanChanged(Exception):
     """規劃後資料已變動：token 綁定的規劃內容與執行當下重新規劃的結果不同。
 
@@ -302,6 +322,14 @@ def install_error_handlers(app: FastAPI) -> None:
     simple(EpisodeIngestDisabled, 403, "episode_ingest_disabled")
     simple(TasksRemoteSyncDisabled, 403, "tasks_remote_sync_disabled")
     simple(UiSessionRequired, 403, "ui_session_required")
+    simple(EternityTokenRequired, 403, "eternity_token_required")
+    simple(UnlockRemoteDisabled, 403, "unlock_remote_disabled")
+
+    async def unlock_rate_limited(request: Request, exc: Exception) -> JSONResponse:
+        assert isinstance(exc, UnlockRateLimited)
+        return _json(429, exc.code, exc, retry_after=exc.retry_after)
+
+    app.add_exception_handler(UnlockRateLimited, unlock_rate_limited)
 
     async def uep_forbidden(request: Request, exc: Exception) -> JSONResponse:
         assert isinstance(exc, UepForbidden)

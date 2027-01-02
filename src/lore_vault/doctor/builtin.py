@@ -321,9 +321,10 @@ def auth_principals(ctx: DoctorContext) -> CheckResult:
       會讓該 principal 失去功能，或在改成萬用比對時誤開，所以對帳）
     - lobby 的規則不可被改鬆：只限 dev、沒有審核豁免、白名單不含刪除／上傳／建刪 vault／
       設定／側載等管理端點
+    - eternity 的白名單恰為登入紀錄與解鎖兩個端點、沒有任何 space、沒有審核豁免
     設定鍵由服務填；未提供時 skipped（CLI doctor 沒有 app）。
     """
-    from lore_vault.schema.restricted import LOBBY, RESTRICTED
+    from lore_vault.schema.restricted import ETERNITY, LOBBY, RESTRICTED
 
     configured = ctx.settings.get("restricted_configured")
     registered = ctx.settings.get("restricted_registered")
@@ -368,6 +369,17 @@ def auth_principals(ctx: DoctorContext) -> CheckResult:
         problems.append(f"lobby 的 space 必須只有 dev，目前 {list(LOBBY.spaces)}")
     if LOBBY.review_exempt:
         problems.append("lobby 不可豁免待審規則（review_exempt 必須為 false）")
+    # 刻意寫死而不讀表：表被改鬆時這裡要能對出來
+    expected_eternity = {"/v1/ui_login_log", "/v1/ui_unlock"}
+    if effective[ETERNITY.name] != expected_eternity:
+        problems.append(
+            f"eternity 白名單必須恰為 {sorted(expected_eternity)}，"
+            f"目前 {sorted(effective[ETERNITY.name])}"
+        )
+    if ETERNITY.spaces:
+        problems.append(f"eternity 不可有任何 space，目前 {list(ETERNITY.spaces)}")
+    if ETERNITY.review_exempt:
+        problems.append("eternity 不可豁免待審規則（review_exempt 必須為 false）")
     db = ctx.resources.get("db")
     if db is not None:
         # 既有 UI 帳號若用了保留名稱：登入後 principal 會被當成受限身分，要人工處理
@@ -383,7 +395,8 @@ def auth_principals(ctx: DoctorContext) -> CheckResult:
         )
     return CheckResult.ok(
         f"受限 principal {sorted(RESTRICTED)} 的白名單路徑都存在；已登記 "
-        f"{sorted(registered) or '無'}",
+        f"{sorted(registered) or '無'}；eternity 憑證"
+        f"{'已設定' if ETERNITY.name in configured else '未設定'}",
         counts=counts,
     )
 
@@ -752,8 +765,8 @@ def default_registry() -> Registry:
             "auth.principals",
             "auth",
             auth_principals,
-            "受限 principal（uep、lobby）的憑證設定與登記一致、白名單路徑都在路由、"
-            "lobby 規則未被放寬（fail）",
+            "受限 principal（uep、lobby、eternity）的憑證設定與登記一致、白名單路徑"
+            "都在路由、lobby 與 eternity 規則未被放寬（fail）",
         )
     )
     for name, func, description in (

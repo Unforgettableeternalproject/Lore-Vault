@@ -31,12 +31,14 @@ from fastapi.responses import JSONResponse
 
 from lore_vault.config import ConfigError, Secret
 from lore_vault.mcp.http import MCP_PATH, build_http_endpoint
-from lore_vault.schema.restricted import LOBBY, RESERVED_NAMES, UEP
+from lore_vault.schema.restricted import ETERNITY, LOBBY, RESERVED_NAMES, UEP
 from lore_vault.storage import ui_login
 
 from .auth import BearerAuthMiddleware
 from .bootstrap import ensure_admin_account
 from .errors import install_error_handlers
+from .login_admin import UnlockLimiter
+from .login_admin import router as login_admin_router
 from .manage import router as manage_router
 from .principals import Principals
 from .proposals import router as proposals_router
@@ -46,6 +48,7 @@ from .routes import router
 from .settings import (
     ApiSettings,
     load_settings,
+    validate_eternity_token,
     validate_lobby_token,
     validate_token,
     validate_uep_token,
@@ -105,13 +108,14 @@ def _bootstrap_admin(state: AppState, ui_auth: UiAuth) -> None:
 
 
 def _build_principals(settings: ApiSettings) -> Principals:
-    """主 token → 設定的 principal；有專屬 token 時另加受限 principal（uep、lobby，
-    名稱與規則見 `schema.restricted`）。專屬 token 之間或與主 token 相同、或 principal／
-    UI 管理員名稱與啟用中的受限名稱衝突都拒絕啟動。"""
+    """主 token → 設定的 principal；有專屬 token 時另加受限 principal（uep、lobby、
+    eternity，名稱與規則見 `schema.restricted`）。專屬 token 之間或與主 token 相同、
+    或 principal／UI 管理員名稱與啟用中的受限名稱衝突都拒絕啟動。"""
     extras: list[tuple[Secret, str, str]] = []  # (token, principal, env 名稱)
     for secret, spec in (
         (validate_uep_token(settings.uep_token), UEP),
         (validate_lobby_token(settings.lobby_token), LOBBY),
+        (validate_eternity_token(settings.eternity_token), ETERNITY),
     ):
         if secret is not None:
             extras.append((secret, spec.name, spec.token_env))
@@ -187,6 +191,7 @@ def create_app(
     )
     app.state.lore = state
     app.state.ui_auth = ui_auth
+    app.state.unlock_limiter = UnlockLimiter(ui_auth.clock)
     # 已登記憑證的受限 principal（doctor `auth.principals` 與設定對帳）
     app.state.restricted_registered = principals.restricted_names()
     # MCP 工具經 in-process ASGI 打回本 app（含認證中介層），所以傳 app 本身
@@ -203,6 +208,7 @@ def create_app(
     app.include_router(review_router)
     app.include_router(proposals_router)
     app.include_router(proposals_agent_router)
+    app.include_router(login_admin_router)
     # /ui/api/* 必須在 /ui 靜態掛載之前註冊（Starlette 依註冊順序比對）
     app.include_router(build_ui_router())
     if ui_static is not None:

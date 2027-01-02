@@ -333,10 +333,26 @@ MCP 有兩種入口，共用同一份工具定義（名稱、參數、說明、�
 |---|---|---|---|---|
 | `uep` | `LORE_VAULT_UEP_TOKEN` | dev／lore | 是（dev 直接生效、lore 走 pending 契約） | `/mcp`、vault_resolve、recall、ask、get、list、write、update、note_delete、status、document_download |
 | `lobby` | `LORE_VAULT_LOBBY_TOKEN` | 僅 dev | **否**（寫入與一般 bearer 同樣受 A24 待審規則管制） | recall、get、list、write、update、concept_query、concept_scopes、tasks_list、tasks_toggle |
+| `eternity` | `LORE_VAULT_ETERNITY_TOKEN` | 無 | 否 | ui_login_log、ui_unlock |
 
 - 白名單制：未列的路徑 403 `<principal>_endpoint_forbidden`（含 `/mcp`、delete／undelete／upload、vault 管理、設定、blob_put／blob_get、snapshot、審核）；非允許的 space 403 `<principal>_space_forbidden`（在各端點處理函式內檢查，body 驗證之後）
-- 憑證選配、不自動產生（要啟用就明確設環境變數）；長度與空白規則同主 token，不可與其他憑證相同，principal 與 UI 管理員名稱不可是保留名稱（`uep`、`lobby`，UI 帳號同樣不可建立）；token 不進 log 與錯誤訊息
-- doctor `auth.principals`：設定了專屬憑證的 principal 都已登記、白名單路徑都存在於 app 路由、lobby 規則（只限 dev、無審核豁免、白名單不含管理端點）未被放寬
+- 憑證選配、不自動產生（要啟用就明確設環境變數）；長度與空白規則同主 token，不可與其他憑證相同，principal 與 UI 管理員名稱不可是保留名稱（`uep`、`lobby`、`eternity`，UI 帳號同樣不可建立）；token 不進 log 與錯誤訊息
+- doctor `auth.principals`：設定了專屬憑證的 principal 都已登記、白名單路徑都存在於 app 路由、lobby 規則（只限 dev、無審核豁免、白名單不含管理端點）未被放寬、eternity 白名單恰為兩個端點且沒有 space 與審核豁免
+
+**UI 登入管理端點**（A23，供外部管理後台使用，`api/login_admin.py`）：只收 `eternity` 專屬 bearer token；共用 bearer 與 UI session 一律 403 `eternity_token_required`（`uep`／`lobby` 在中介層就以 `<principal>_endpoint_forbidden` 擋下），未設定憑證時沒有任何身分可呼叫。人工解鎖仍可用主機的 `cli.admin ui-unlock`。請求 `extra="forbid"`。
+
+| 端點 | 契約 |
+|---|---|
+| `POST /v1/ui_login_log` | body `{limit?: 1–500（預設 50）, since?, until?, before_seq?, result?}`。`since`／`until` 是帶時區的 ISO-8601（年份 2000–9998，超出 422；`since` 含、`until` 不含）；`result` 是非空陣列，值為 `success`／`bad_credentials`／`locked`／`no_account`／`unlock`。回 `{lock: {locked, locked_at, failures, failure_day, remaining, max_failures}, items: [{seq, at, ip, username, result}], has_more}`，新到舊。往舊翻頁用 `before_seq` = 上一頁最後一筆的 `seq`（`at` 可能同毫秒，不可當游標；整張表被清空後序號會從頭開始） |
+| `POST /v1/ui_unlock` | body `{operator}`（1–55 個可列印字元，不含任何空白、控制或方向控制字元）。行為同 `ui-unlock --yes`：解除鎖定、歸零失敗計數、寫一筆 `unlock` 紀錄（未鎖定時也一樣）。回 `{was_locked, before, lock}`（`before`／`lock` 為解鎖前後狀態）。`ui.unlock_daily_limit = 0` 表示停用遠端解鎖：回 403 `unlock_remote_disabled`（無 `retry_after`），不解鎖、不寫紀錄、不佔固定窗口次數。啟用時有兩層上限，超過回 429（`error.retry_after` 秒）：固定窗口 15 分鐘 5 次（程序記憶體、重啟歸零）`unlock_rate_limited`；每日（Asia/Taipei）`ui.unlock_daily_limit` 次（預設 10；依紀錄計數、重啟不歸零）`unlock_daily_limit_reached`。主機 CLI 解鎖不受限也不計數 |
+
+紀錄內容與限制：
+
+- `username` 是嘗試登入時輸入的任意字串（未認證輸入；服務端已去除控制、方向控制與零寬字元，顯示端仍要跳脫）。它**可能是使用者誤打進帳號欄的密碼**，呼叫端不要另外轉存或寫進 log。其他欄位不含密碼
+- `unlock` 列的 `username` 是操作者（HTTP 為 `eternity:<operator>`、CLI 為 null），`ip` 是呼叫端 IP 或 `cli`
+- 這份紀錄不是不可否認的稽核：`operator` 由呼叫端自報，`ip` 是呼叫端（管理後台或代理）的位址、不是管理員本人的
+- 鎖定中的登入嘗試也會逐次寫入紀錄，量大時用 `result` 篩選看 `unlock`；被拒的管理端點請求（身分不符、超過上限）只寫服務 log
+- doctor `ui.login_lock` 的 counts 含 `remote_unlocks_today`
 
 
 **啟用與停用**：任務層「啟用」＝服務端有該 vault 的 `task-index`（UI Vault 維護頁的「啟用任務層」、MCP／CLI 的 `init`）。「停用」只在索引加 `disabled`（UI、MCP `tasks(action="disable")`、CLI `disable`），內容全部保留，重新啟用（UI、`init`）移除旗標即復原。停用中服務端拒收寫入（`api.tasks_admin.guard_task_write`，不論 bearer 或 UI session）：`task-` 前綴（索引除外）與 `tasks-snapshot` 的 `blob_put` 403 `tasks_disabled`，`/v1/tasks_authorize` 同樣拒絕，讀取照常；索引本身的停用旗標只能單獨切換（同時改 `changes` 403 `tasks_disabled`，`disabled` 格式須為 `{at, by}`），舊版客戶端整份重寫索引不會靜默洗掉旗標。MCP `tasks` 停用中除 `list`／`init`／`disable` 外一律在任何寫入前回 `tasks_disabled`；`list` 回 `enabled`（有索引且未停用）與 `disabled`，stdio 另回 `local_initialized`（本機有任務目錄且 `config.yaml` 標 `remote: true`），服務端已啟用而本機未初始化時附 `next_step`（呼叫 `init`）。CLI 同步模式的寫入指令同樣在寫入前拒絕；`list` 文字模式顯示同樣資訊（`--json` 陣列不變）。任務層 doctor 對停用中 vault 的服務端檢查一律 skipped 並註明停用。

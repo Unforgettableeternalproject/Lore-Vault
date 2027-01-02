@@ -17,6 +17,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from starlette.responses import JSONResponse
@@ -24,13 +25,16 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from lore_vault.config import Secret
 from lore_vault.schema.restricted import (  # noqa: F401 - UEP_ALLOWED_PATHS 為既有匯出
+    ETERNITY,
     UEP_ALLOWED_PATHS,
     RestrictedPrincipal,
     restricted_of,
 )
 
 from .principals import AUTH_UI, Principals, set_principal
-from .ui_auth import UiAuth, has_ui_header, read_cookie
+from .ui_auth import UiAuth, client_ip, has_ui_header, read_cookie
+
+log = logging.getLogger("lore_vault.api.ui")
 
 PUBLIC_PATHS = frozenset({"/healthz"})
 UI_PREFIX = "/ui"
@@ -108,6 +112,19 @@ class BearerAuthMiddleware:
         self._principals = principals or Principals.single(token)
         self._ui = ui_auth
 
+    def _log_rejected(self, scope: Scope, principal: str | None) -> None:
+        """登入管理端點的拒絕要留痕跡（權杖外洩的訊號）；不記請求帶來的憑證。"""
+        path = scope["path"].rstrip("/")
+        if path not in ETERNITY.paths:
+            return
+        trusted = self._ui.trusted_proxies if self._ui else ()
+        log.warning(
+            "管理端點拒絕 path=%s ip=%s principal=%r",
+            path,
+            client_ip(scope, trusted),
+            principal,
+        )
+
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] not in ("http", "websocket"):  # lifespan
             await self.app(scope, receive, send)
@@ -143,6 +160,7 @@ class BearerAuthMiddleware:
                     and scope["type"] == "http"
                     and scope["path"].rstrip("/") not in spec.paths
                 ):
+                    self._log_rejected(scope, spec.name)
                     response = JSONResponse(forbidden_body(spec), status_code=403)
                     await response(scope, receive, send)
                     return
@@ -171,6 +189,7 @@ class BearerAuthMiddleware:
             # 沒有 websocket 端點；未認證的一律在握手前關閉
             await send({"type": "websocket.close", "code": 1008})
             return
+        self._log_rejected(scope, None)
         response = JSONResponse(
             UNAUTHORIZED_BODY, status_code=401, headers={"WWW-Authenticate": "Bearer"}
         )

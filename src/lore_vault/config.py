@@ -32,6 +32,9 @@ UEP_TOKEN_ENV = "LORE_VAULT_UEP_TOKEN"
 # 個人大廳（Utopia）本機收集器的專屬憑證（選配，A25-1）：對應固定的 principal
 # `lobby`，只限 dev space 與白名單端點，寫入仍走待審
 LOBBY_TOKEN_ENV = "LORE_VAULT_LOBBY_TOKEN"
+# Eternity 後台的專屬憑證（選配）：對應固定的 principal `eternity`，只能查 UI 登入
+# 紀錄與解鎖
+ETERNITY_TOKEN_ENV = "LORE_VAULT_ETERNITY_TOKEN"
 CF_ACCESS_ID_ENV = "CF_ACCESS_CLIENT_ID"
 CF_ACCESS_SECRET_ENV = "CF_ACCESS_CLIENT_SECRET"
 # D12：單一使用者的 principal 名稱與首次啟動的 UI 管理員
@@ -279,6 +282,9 @@ class UiConfig:
     max_sessions: int = 32
     # 登入紀錄（`ui_login_log`）保留天數；過期的在服務啟動與每次登入嘗試時清除
     login_log_retention_days: float = 90.0
+    # 管理端點（`/v1/ui_unlock`）每日（Asia/Taipei）可解鎖的次數；0 = 停用遠端解鎖。
+    # 主機 CLI 的解鎖不受限
+    unlock_daily_limit: int = 10
     # 受信任代理（逗號分隔的 IP 或 CIDR）。只有直接連線來源在清單內時才採信
     # `CF-Connecting-IP` 當作用戶端 IP（登入紀錄的來源）；空 = 一律用直接連線來源
     trusted_proxies: str = ""
@@ -497,6 +503,7 @@ def _validate(config: Config) -> None:
         "documents.extract_memory_mb": config.documents.extract_memory_mb,
         "database.tombstone_warn_age_days": config.database.tombstone_warn_age_days,
         "database.tombstone_warn_bytes": config.database.tombstone_warn_bytes,
+        "ui.unlock_daily_limit": config.ui.unlock_daily_limit,
     }
     for name, value in non_negative.items():
         if value < 0:
@@ -553,6 +560,18 @@ def lobby_token(
     （未設定 = 沒有 lobby 這個主體；不會自動產生，啟用要明確設定）。"""
     env = _merged_environ(os.environ if environ is None else environ, env_file)
     value = env.get(LOBBY_TOKEN_ENV, "").strip()
+    return Secret(value) if value else None
+
+
+def eternity_token(
+    *,
+    env_file: str | PathLike[str] | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> Secret | None:
+    """Eternity 後台專屬 bearer token（`LORE_VAULT_ETERNITY_TOKEN`）；沒有或空白時回
+    None（未設定 = 沒有 eternity 這個主體；不會自動產生，啟用要明確設定）。"""
+    env = _merged_environ(os.environ if environ is None else environ, env_file)
+    value = env.get(ETERNITY_TOKEN_ENV, "").strip()
     return Secret(value) if value else None
 
 
