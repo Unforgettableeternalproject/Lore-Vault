@@ -140,6 +140,10 @@ class EternityTokenRequired(Exception):
     """只收 `eternity` 專屬憑證的端點收到其他身分的請求。"""
 
 
+class UnlockRemoteDisabled(Exception):
+    """`ui.unlock_daily_limit = 0`：遠端解鎖停用，等待或重試都不會成功。"""
+
+
 class UnlockRateLimited(Exception):
     """`/v1/ui_unlock` 超過次數上限：短窗口 `unlock_rate_limited`、每日
     `unlock_daily_limit_reached`。"""
@@ -319,6 +323,7 @@ def install_error_handlers(app: FastAPI) -> None:
     simple(TasksRemoteSyncDisabled, 403, "tasks_remote_sync_disabled")
     simple(UiSessionRequired, 403, "ui_session_required")
     simple(EternityTokenRequired, 403, "eternity_token_required")
+    simple(UnlockRemoteDisabled, 403, "unlock_remote_disabled")
 
     async def unlock_rate_limited(request: Request, exc: Exception) -> JSONResponse:
         assert isinstance(exc, UnlockRateLimited)

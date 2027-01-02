@@ -344,7 +344,7 @@ MCP 有兩種入口，共用同一份工具定義（名稱、參數、說明、�
 | 端點 | 契約 |
 |---|---|
 | `POST /v1/ui_login_log` | body `{limit?: 1–500（預設 50）, since?, until?, before_seq?, result?}`。`since`／`until` 是帶時區的 ISO-8601（年份 2000–9998，超出 422；`since` 含、`until` 不含）；`result` 是非空陣列，值為 `success`／`bad_credentials`／`locked`／`no_account`／`unlock`。回 `{lock: {locked, locked_at, failures, failure_day, remaining, max_failures}, items: [{seq, at, ip, username, result}], has_more}`，新到舊。往舊翻頁用 `before_seq` = 上一頁最後一筆的 `seq`（`at` 可能同毫秒，不可當游標；整張表被清空後序號會從頭開始） |
-| `POST /v1/ui_unlock` | body `{operator}`（1–55 個可列印字元，不含任何空白、控制或方向控制字元）。行為同 `ui-unlock --yes`：解除鎖定、歸零失敗計數、寫一筆 `unlock` 紀錄（未鎖定時也一樣）。回 `{was_locked, before, lock}`（`before`／`lock` 為解鎖前後狀態）。兩層上限，超過回 429（`error.retry_after` 秒）：固定窗口 15 分鐘 5 次（程序記憶體、重啟歸零）`unlock_rate_limited`；每日（Asia/Taipei）`ui.unlock_daily_limit` 次（預設 10，0 = 停用遠端解鎖；依紀錄計數、重啟不歸零）`unlock_daily_limit_reached`。主機 CLI 解鎖不受限也不計數 |
+| `POST /v1/ui_unlock` | body `{operator}`（1–55 個可列印字元，不含任何空白、控制或方向控制字元）。行為同 `ui-unlock --yes`：解除鎖定、歸零失敗計數、寫一筆 `unlock` 紀錄（未鎖定時也一樣）。回 `{was_locked, before, lock}`（`before`／`lock` 為解鎖前後狀態）。`ui.unlock_daily_limit = 0` 表示停用遠端解鎖：回 403 `unlock_remote_disabled`（無 `retry_after`），不解鎖、不寫紀錄、不佔固定窗口次數。啟用時有兩層上限，超過回 429（`error.retry_after` 秒）：固定窗口 15 分鐘 5 次（程序記憶體、重啟歸零）`unlock_rate_limited`；每日（Asia/Taipei）`ui.unlock_daily_limit` 次（預設 10；依紀錄計數、重啟不歸零）`unlock_daily_limit_reached`。主機 CLI 解鎖不受限也不計數 |
 
 紀錄內容與限制：
 

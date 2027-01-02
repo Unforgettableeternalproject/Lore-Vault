@@ -4,7 +4,7 @@
 只收 `eternity` 專屬 bearer token（`guards.EternityOnlyRoute`）；鎖定、紀錄與解鎖規則
 都在 `storage.ui_login`，與 CLI 共用。密碼從不記錄，這裡也就沒有可回傳的密碼欄位。
 解鎖能繞過鎖定，所以有兩層次數上限：固定窗口（程序記憶體）與每日上限
-（`ui.unlock_daily_limit`，依紀錄計數、重啟不歸零）。
+（`ui.unlock_daily_limit`，依紀錄計數、重啟不歸零；0 = 停用遠端解鎖，回 403）。
 
 紀錄的 `username` 是登入時輸入的任意字串，可能是誤打進帳號欄的密碼：呼叫端不要另外
 轉存或寫進 log。
@@ -29,7 +29,7 @@ from lore_vault.schema.restricted import (
 )
 from lore_vault.storage import ui_login
 
-from .errors import UnlockRateLimited
+from .errors import UnlockRateLimited, UnlockRemoteDisabled
 from .guards import EternityOnlyRoute
 from .state import AppState
 from .ui_auth import UiAuth, client_ip
@@ -134,6 +134,13 @@ def ui_unlock(body: UnlockRequest, request: Request) -> dict[str, Any]:
     ui: UiAuth = request.app.state.ui_auth
     state: AppState = request.app.state.lore
     ip = client_ip(request.scope, ui.trusted_proxies)
+    daily_limit = state.settings.config.ui.unlock_daily_limit
+    # 停用要在佔用固定窗口次數之前判斷，且不可與「今日次數用完」混為一談
+    if daily_limit <= 0:
+        _log_limited(ip, body.operator, "unlock_remote_disabled")
+        raise UnlockRemoteDisabled(
+            "遠端解鎖已停用；需要時在主機以 `cli.admin ui-unlock --yes` 解鎖"
+        )
     try:
         request.app.state.unlock_limiter.acquire()
         with state.connection() as conn:
@@ -142,7 +149,7 @@ def ui_unlock(body: UnlockRequest, request: Request) -> dict[str, Any]:
                 now=_now(request),
                 source=ip,
                 operator=OPERATOR_PREFIX + body.operator,
-                daily_limit=state.settings.config.ui.unlock_daily_limit,
+                daily_limit=daily_limit,
             )
             status = ui_login.lock_status(conn, _now(request))
     except UnlockRateLimited as exc:

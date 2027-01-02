@@ -160,7 +160,7 @@ session_idle_minutes = 60.0
 max_sessions = 32
 # 登入紀錄保留天數（過期的在服務啟動與每次登入嘗試時清除）
 login_log_retention_days = 90.0
-# 管理端點每日（Asia/Taipei）可解鎖次數；0 = 停用遠端解鎖，主機 CLI 不受限
+# 管理端點每日（Asia/Taipei）可解鎖次數；0 = 停用遠端解鎖（回 403 unlock_remote_disabled），主機 CLI 不受限
 unlock_daily_limit = 10
 # 受信任代理（逗號分隔 IP／CIDR）：直接連線來源在清單內時才採信 CF-Connecting-IP（登入紀錄的來源）；空 = 一律用直接連線來源
 trusted_proxies = ""

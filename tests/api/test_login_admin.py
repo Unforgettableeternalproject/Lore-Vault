@@ -440,14 +440,45 @@ def test_unlock_daily_limit(make_app, clock, db_path, ui_log):
 
 def test_daily_limit_is_configurable(make_app):
     config = Config(
+        embedding=EmbeddingConfig(dim=DIM), ui=UiConfig(unlock_daily_limit=1)
+    )
+    client = make_app(config=config)
+    assert client.post(UNLOCK, json={"operator": "a"}).status_code == 200
+    resp = client.post(UNLOCK, json={"operator": "a"})
+    assert code(resp, 429) == "unlock_daily_limit_reached"
+    assert resp.json()["error"]["retry_after"] > 0
+    with pytest.raises(ConfigError, match="unlock_daily_limit"):
+        load_config(environ={"LORE_VAULT_UI_UNLOCK_DAILY_LIMIT": "-1"})
+
+
+def test_unlock_disabled_by_zero_limit(make_app, clock, db_path, ui_log):
+    config = Config(
         embedding=EmbeddingConfig(dim=DIM), ui=UiConfig(unlock_daily_limit=0)
     )
     client = make_app(config=config)
-    resp = client.post(UNLOCK, json={"operator": "a"})
-    assert code(resp, 429) == "unlock_daily_limit_reached"
-    assert client.post(LOG, json={}).status_code == 200
-    with pytest.raises(ConfigError, match="unlock_daily_limit"):
-        load_config(environ={"LORE_VAULT_UI_UNLOCK_DAILY_LIMIT": "-1"})
+    fail_login(client, 3)
+    ui_log.clear()
+    # 超過固定窗口次數仍是同一個回應：停用時不佔次數
+    for _ in range(UNLOCK_MAX_PER_WINDOW + 1):
+        resp = client.post(UNLOCK, json={"operator": "a"})
+        assert resp.status_code == 403, resp.text
+        assert resp.json() == {
+            "error": {
+                "code": "unlock_remote_disabled",
+                "message": "遠端解鎖已停用；需要時在主機以 "
+                "`cli.admin ui-unlock --yes` 解鎖",
+            }
+        }
+    assert "unlock_remote_disabled" in ui_log.text
+    assert client.post(LOG, json={}).json()["lock"]["locked"] is True
+    assert "unlock" not in [r["result"] for r in log_rows(db_path)]
+    # 主機 CLI 的解鎖不受影響
+    conn = connect(db_path)
+    try:
+        now = datetime.fromtimestamp(clock.now, UTC)
+        assert ui_login.unlock(conn, now=now)["was_locked"] is True
+    finally:
+        conn.close()
 
 
 def test_rate_limit_rejection_is_logged(eternity, ui_log):
